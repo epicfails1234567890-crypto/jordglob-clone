@@ -1,0 +1,2668 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JordGlob clone.</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif}
+  canvas{display:block}
+  #hud{position:fixed;top:12px;left:12px;color:#e8f4ff;background:rgba(6,14,26,.72);
+       padding:10px 14px;border-radius:12px;font-size:13px;line-height:1.7;z-index:10;
+       backdrop-filter:blur(6px);border:1px solid rgba(120,200,255,.2);pointer-events:none}
+  #hud b{color:#7fe0ff}
+  #cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;
+         font-size:22px;z-index:10;pointer-events:none;opacity:.85;text-shadow:0 0 6px #000;
+         transition:transform .12s, color .12s}
+  #cross.hit{color:#ff4444;transform:translate(-50%,-50%) scale(1.7)}
+  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+           justify-content:center;gap:16px;color:#fff;background:rgba(2,6,14,.86);
+           font-size:18px;cursor:pointer;z-index:20;text-align:center;padding:24px}
+  #overlay h1{margin:0;font-size:34px;letter-spacing:.12em;color:#8fe6ff;font-weight:800}
+  #overlay small{opacity:.65;font-size:13px;line-height:1.9}
+  #healthbar{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);
+             width:230px;height:18px;background:rgba(0,0,0,.65);
+             border:2px solid rgba(255,255,255,.25);border-radius:9px;
+             overflow:hidden;z-index:12;pointer-events:none;
+             box-shadow:0 0 10px rgba(0,0,0,.6)}
+  #healthfill{height:100%;width:100%;
+              background:linear-gradient(90deg,#e02020,#ff4d4d,#ff8080);
+              transition:width .18s ease-out}
+  #healthlabel{position:fixed;bottom:44px;left:50%;transform:translateX(-50%);
+               color:#fff;font-size:11px;letter-spacing:.2em;opacity:.8;
+               z-index:12;pointer-events:none;text-shadow:0 0 4px #000;
+               font-weight:700}
+  #damageflash{position:fixed;inset:0;pointer-events:none;z-index:15;opacity:0;
+               background:radial-gradient(ellipse at center,
+                          transparent 35%, rgba(200,0,0,.65) 100%);
+               transition:opacity .1s}
+  #deathoverlay{position:fixed;inset:0;background:rgba(35,0,0,.92);
+                display:none;flex-direction:column;align-items:center;
+                justify-content:center;gap:14px;color:#fff;z-index:30;
+                cursor:pointer;text-align:center;padding:24px}
+  #deathoverlay h1{margin:0;font-size:46px;letter-spacing:.16em;
+                   color:#ff5050;font-weight:900;
+                   text-shadow:0 0 22px rgba(255,50,50,.55)}
+  #deathoverlay div{font-size:18px;opacity:.85}
+  #deathoverlay small{opacity:.6;font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="hud">🎮 <b>WASD</b> mover · <b>SHIFT</b> correr · <b>ESPACIO</b> saltar · <b>C</b> volar · <b>CLIC</b> atacar<br></div>
+<div id="cross">+</div>
+<div id="healthlabel">VIDA</div>
+<div id="healthbar"><div id="healthfill"></div></div>
+<div id="damageflash"></div>
+<div id="overlay"><h1>JORDGLOB</h1><div>Generando planeta…</div></div>
+<div id="deathoverlay">
+  <h1>HAS MUERTO</h1>
+  <div>El planeta ha acabado contigo</div>
+  <small>Haz clic para reaparecer</small>
+</div>
+
+<script type="importmap">
+{ 
+  "imports": { 
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  } 
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ═══════════════════════════════════════════════════════════
+   1 · CONFIGURACIÓN
+   ═══════════════════════════════════════════════════════════ */
+const CFG = {
+  RADIO:          5000,
+  CARAS:          260,
+  RADIO_CHUNKS:   12,
+  RADIO_CESPED:   2,
+  RADIO_HARAMAJOS:3,
+  RADIO_GUARROS:  4,
+  RADIO_JABALIES: 4,
+  RADIO_PANALES:  4,
+  RADIO_AVISPAS:  6,
+  CESPED:         9000,
+  ARBOLES:        10,
+  HARAMAJOS:      18,
+  GUARROS:        1,
+  GUARROS_BLANCOS:1,
+  JABALIES:       1,
+  PANALES:        1,
+  ABEJAS_POR_PANAL: 12,
+  SETAS:          1,
+  AMAPOLAS:       1,
+  AVISPAS_POR_NIDO: 3,
+  TAMANO_ARBOL:   1.0,
+  NIVEL_MAR:      0,
+  CHUNKS_POR_FRAME: 8,
+  SOMBRAS_CESPED: false,
+  SOMBRAS_CESPED_RECIBE: true,
+  DAY_DURATION:   120,
+  ALTURA_VUELO:   4000,
+  ALTURA_CAMARA:  5.00,
+  ESPACIO_INICIO: 0.15,
+  ESPACIO_FIN:    0.50,
+  MONTAÑA_FACTOR: 70,
+  MONTAÑA_UMBRAL: 0.40,
+  LAGO_UMBRAL:     0.55,
+  LAGO_PROFUNDIDAD: 100,
+};
+const R = CFG.RADIO;
+const CHUNK_ANG = (Math.PI / 2) / CFG.CARAS;
+const SUN_INCL = 1.05;
+
+/* Balance de combate */
+const MAX_HEALTH        = 100;
+const PLAYER_DMG        = 25;
+const ATTACK_CD         = 0.35;
+const ATTACK_RANGE      = 9;
+const ATTACK_CONE       = 0.55;
+const PIG_HP            = 60;
+const PIG_DMG           = 10;
+const PIG_ATTACK_CD     = 1.5;
+const PIG_ATTACK_RANGE  = 4;
+const PIG_CHASE_SPEED   = 20;
+const PIG_DEAGGRO_DIST  = 250;
+/* Jabalíes */
+const JABALI_HP            = 100;
+const JABALI_DMG           = 25;
+const JABALI_ATTACK_CD     = 1.2;
+const JABALI_ATTACK_RANGE  = 4.5;
+const JABALI_CHASE_SPEED   = 26;
+const JABALI_DEAGGRO_DIST  = 300;
+/* 🐝 Abejas */
+const ABEJA_HP            = 15;
+const ABEJA_DMG           = 3;
+const ABEJA_ATTACK_CD     = 1.2;
+const ABEJA_ATTACK_RANGE  = 3;
+const ABEJA_CHASE_SPEED   = 75;
+const ABEJA_DEAGGRO_DIST  = 180;
+const ABEJA_MAX_ALT       = 80;
+/* 🐝 Avispas - inescapables */
+const AVISPA_HP            = 40;
+const AVISPA_DMG           = 12;
+const AVISPA_ATTACK_CD     = 0.8;
+const AVISPA_ATTACK_RANGE  = 3.5;
+const AVISPA_CHASE_SPEED   = 2500;
+const AVISPA_DEAGGRO_DIST  = 999999;
+const AVISPA_MAX_ALT       = 10000;
+const REGEN_DELAY       = 8;
+const REGEN_RATE        = 3;
+
+/* ═══════════════════════════════════════════════════════════
+   2 · AZAR Y RUIDO
+   ═══════════════════════════════════════════════════════════ */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hash3i(i, j, k, seed) {
+  let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 1274126177) ^ (seed | 0);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  n ^= n >>> 16;
+  return (n >>> 0) * 2.3283064365386963e-10;
+}
+function vnoise(x, y, z, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const w = zf * zf * (3 - 2 * zf);
+  const n000 = hash3i(xi,     yi,     zi,     seed);
+  const n100 = hash3i(xi + 1, yi,     zi,     seed);
+  const n010 = hash3i(xi,     yi + 1, zi,     seed);
+  const n110 = hash3i(xi + 1, yi + 1, zi,     seed);
+  const n001 = hash3i(xi,     yi,     zi + 1, seed);
+  const n101 = hash3i(xi + 1, yi,     zi + 1, seed);
+  const n011 = hash3i(xi,     yi + 1, zi + 1, seed);
+  const n111 = hash3i(xi + 1, yi + 1, zi + 1, seed);
+  const nx00 = n000 + (n100 - n000) * u;
+  const nx10 = n010 + (n110 - n010) * u;
+  const nx01 = n001 + (n101 - n001) * u;
+  const nx11 = n011 + (n111 - n011) * u;
+  const ny0 = nx00 + (nx10 - nx00) * v;
+  const ny1 = nx01 + (nx11 - nx01) * v;
+  return ny0 + (ny1 - ny0) * w;
+}
+function fbm(x, y, z, oct, seed) {
+  let amp = 0.5, freq = 1, sum = 0, norm = 0;
+  for (let i = 0; i < oct; i++) {
+    sum  += amp * vnoise(x * freq, y * freq, z * freq, seed + i * 1013);
+    norm += amp;
+    amp  *= 0.5;
+    freq *= 2.0;
+  }
+  return sum / norm;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   3 · ALTURA
+   ═══════════════════════════════════════════════════════════ */
+function getHeight(x, y, z) {
+  const base   = fbm(x * 1.6, y * 1.6, z * 1.6, 4, 1337);
+  const detail = fbm(x * 6.0, y * 6.0, z * 6.0, 3, 4242);
+  const ridge  = 1 - Math.abs(2 * fbm(x * 3.0 + 7, y * 3.0 + 7, z * 3.0 + 7, 4, 777) - 1);
+
+  const southFactor = Math.max(0, -y);
+  const land = (base - 0.45) * 130;
+
+  const mountains = Math.max(0, base - CFG.MONTAÑA_UMBRAL)
+                  * 5.5 * ridge * CFG.MONTAÑA_FACTOR * southFactor;
+
+  let h = land + (detail - 0.5) * 8 + mountains;
+
+  const lakeNoise = fbm(x * 4.5 + 73, y * 4.5 + 73, z * 4.5 + 73, 3, 9999);
+  if (lakeNoise > CFG.LAGO_UMBRAL) {
+    const t = (lakeNoise - CFG.LAGO_UMBRAL) / (1 - CFG.LAGO_UMBRAL);
+    const rawDepth = t * t * CFG.LAGO_PROFUNDIDAD;
+    const lowland = 1 - Math.max(0, Math.min(1, (h - 15) / 30));
+    h -= rawDepth * lowland;
+  }
+  return h;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   4 · CUBO → ESFERA
+   ═══════════════════════════════════════════════════════════ */
+function cubeToSphere(v, out) {
+  const x = v.x, y = v.y, z = v.z;
+  const x2 = x * x, y2 = y * y, z2 = z * z;
+  return out.set(
+    x * Math.sqrt(1 - y2 / 2 - z2 / 2 + (y2 * z2) / 3),
+    y * Math.sqrt(1 - z2 / 2 - x2 / 2 + (z2 * x2) / 3),
+    z * Math.sqrt(1 - x2 / 2 - y2 / 2 + (x2 * y2) / 3)
+  );
+}
+const FACES = [
+  { n: new THREE.Vector3( 1, 0, 0), u: new THREE.Vector3( 0, 0,-1), v: new THREE.Vector3(0, 1, 0) },
+  { n: new THREE.Vector3(-1, 0, 0), u: new THREE.Vector3( 0, 0, 1), v: new THREE.Vector3(0, 1, 0) },
+  { n: new THREE.Vector3( 0, 1, 0), u: new THREE.Vector3( 1, 0, 0), v: new THREE.Vector3(0, 0,-1) },
+  { n: new THREE.Vector3( 0,-1, 0), u: new THREE.Vector3( 1, 0, 0), v: new THREE.Vector3(0, 0, 1) },
+  { n: new THREE.Vector3( 0, 0, 1), u: new THREE.Vector3( 1, 0, 0), v: new THREE.Vector3(0, 1, 0) },
+  { n: new THREE.Vector3( 0, 0,-1), u: new THREE.Vector3(-1, 0, 0), v: new THREE.Vector3(0, 1, 0) },
+];
+
+/* ═══════════════════════════════════════════════════════════
+   5 · ESCENA, CÁMARA, LUCES
+   ═══════════════════════════════════════════════════════════ */
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 200000);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const sun = new THREE.DirectionalLight(0xfff3e0, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -150; sun.shadow.camera.right = 150;
+sun.shadow.camera.top = 150;   sun.shadow.camera.bottom = -150;
+sun.shadow.camera.near = 200;  sun.shadow.camera.far = 6000;
+sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.8;
+scene.add(sun, sun.target);
+
+const moonLight = new THREE.DirectionalLight(0x8899cc, 0);
+moonLight.castShadow = true;
+moonLight.shadow.mapSize.set(1024, 1024);
+moonLight.shadow.camera.left = -150; moonLight.shadow.camera.right = 150;
+moonLight.shadow.camera.top = 150;   moonLight.shadow.camera.bottom = -150;
+moonLight.shadow.camera.near = 200;  moonLight.shadow.camera.far = 6000;
+moonLight.shadow.bias = -0.0008; moonLight.shadow.normalBias = 0.8;
+scene.add(moonLight, moonLight.target);
+
+const ambient = new THREE.AmbientLight(0x88aaff, 0.55);
+scene.add(ambient);
+const hemisphere = new THREE.HemisphereLight(0x87ceeb, 0x1e3a1e, 1.0);
+scene.add(hemisphere);
+
+/* ═══════════════════════════════════════════════════════════
+   6 · CIELO
+   ═══════════════════════════════════════════════════════════ */
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: {
+    topColor:       { value: new THREE.Color(0x4a90e2) },
+    bottomColor:    { value: new THREE.Color(0x87c0e8) },
+    sunDir:         { value: new THREE.Vector3(0, 1, 0) },
+    sunColor:       { value: new THREE.Color(0xffffff) },
+    moonDir:        { value: new THREE.Vector3(0, -1, 0) },
+    playerUp:       { value: new THREE.Vector3(0, 1, 0) },
+    sunElevation:   { value: 1 },
+    moonVisibility: { value: 0 },
+    atmoAmount:     { value: 1 },
+    camPos:         { value: new THREE.Vector3() },
+  },
+  vertexShader: `
+    varying vec3 vWorldPos;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 topColor, bottomColor, sunDir, sunColor, moonDir, playerUp;
+    uniform float sunElevation, moonVisibility, atmoAmount;
+    uniform vec3 camPos;
+    varying vec3 vWorldPos;
+    void main() {
+      vec3 dir = normalize(vWorldPos - camPos);
+      float h = dot(dir, playerUp);
+      float t = smoothstep(-0.15, 0.5, h);
+      vec3 col = mix(bottomColor, topColor, t) * atmoAmount;
+      float above = smoothstep(-0.08, 0.08, sunElevation);
+      float sunDot = dot(dir, sunDir);
+      col += sunColor * pow(max(0.0, sunDot), 32.0) * 0.8 * above * atmoAmount;
+      float sunDisk = smoothstep(0.9990, 0.9996, sunDot);
+      col += sunColor * sunDisk * 4.0;
+      col += sunColor * pow(max(0.0, sunDot), 200.0) * 0.7;
+      col += sunColor * pow(max(0.0, sunDot), 600.0) * 1.5;
+      float sunset = max(0.0, 1.0 - abs(sunElevation) * 2.5);
+      float horiz = pow(max(0.0, sunDot), 4.0) * sunset
+                  * smoothstep(-0.3, 0.0, h) * (1.0 - smoothstep(0.0, 0.4, h));
+      col += vec3(1.0, 0.45, 0.15) * horiz * 1.5 * atmoAmount;
+      float moonDot = dot(dir, moonDir);
+      col += vec3(0.85, 0.9, 1.0) * smoothstep(0.9993, 0.9997, moonDot) * 2.5;
+      col += vec3(0.3, 0.4, 0.7) * pow(max(0.0, moonDot), 16.0) * 0.25;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  side: THREE.BackSide, depthWrite: false,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(60000, 32, 16), skyMat);
+scene.add(sky);
+
+const starPos = new Float32Array(3000 * 3);
+for (let i = 0; i < 3000; i++) {
+  const v = new THREE.Vector3().randomDirection().multiplyScalar(50000);
+  starPos.set([v.x, v.y, v.z], i * 3);
+}
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+  color: 0xffffff, size: 60, sizeAttenuation: true,
+  depthWrite: false, transparent: true, opacity: 1.0
+}));
+scene.add(stars);
+
+const atmoMat = new THREE.ShaderMaterial({
+  uniforms: {
+    camPos:       { value: new THREE.Vector3() },
+    sunDir:       { value: new THREE.Vector3(0, 1, 0) },
+    planetCenter: { value: new THREE.Vector3(0, 0, 0) },
+    intensity:    { value: 0 },
+    dayColor:     { value: new THREE.Color(0x4aa8ff) },
+    sunsetColor:  { value: new THREE.Color(0xff6a1e) },
+  },
+  vertexShader: `
+    varying vec3 vWorldPos;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 camPos, sunDir, planetCenter, dayColor, sunsetColor;
+    uniform float intensity;
+    varying vec3 vWorldPos;
+    void main() {
+      vec3 toCam = camPos - vWorldPos;
+      vec3 viewDir = normalize(toCam);
+      vec3 normal = normalize(vWorldPos - planetCenter);
+      float facing = abs(dot(normal, viewDir));
+      float limb = pow(1.0 - facing, 5.0);
+      float sunDot = dot(normal, sunDir);
+      float daySide = smoothstep(-0.15, 0.35, sunDot);
+      float terminator = exp(-pow(sunDot * 2.8, 2.0));
+      vec3 col = mix(sunsetColor, dayColor, daySide) * limb * 1.6;
+      col += sunsetColor * terminator * limb * 4.5;
+      float limbCore = pow(1.0 - facing, 30.0);
+      col += mix(vec3(1.0, 0.85, 0.55), vec3(0.85, 0.95, 1.0), daySide) * limbCore * 3.0;
+      col *= intensity;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  side: THREE.BackSide, transparent: true,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(R + 400, 96, 64), atmoMat);
+scene.add(atmosphere);
+
+/* ═══════════════════════════════════════════════════════════
+   7 · PLANETA BASE
+   ═══════════════════════════════════════════════════════════ */
+const C_SAND  = new THREE.Color(0xc8b273);
+const C_GRASS = new THREE.Color(0x2f7a2f);
+const C_GRASS2= new THREE.Color(0x1f5c24);
+const C_ROCK  = new THREE.Color(0x35662f);
+const C_SNOW  = new THREE.Color(0x9fcf6f);
+const C_DEEP  = new THREE.Color(0x0b2a44);
+
+function colorFor(h, out) {
+  const t1 = THREE.MathUtils.smoothstep(h, 2, 8);
+  const t2 = THREE.MathUtils.smoothstep(h, 26, 46);
+  const t3 = THREE.MathUtils.smoothstep(h, 55, 75);
+  out.copy(C_SAND);
+  out.lerp(C_GRASS, t1);
+  out.lerp(C_GRASS2, t1 * 0.35);
+  out.lerp(C_ROCK, t2);
+  out.lerp(C_SNOW, t3);
+  if (h < CFG.NIVEL_MAR) out.lerp(C_DEEP, THREE.MathUtils.clamp((CFG.NIVEL_MAR - h) / 30, 0, 0.8));
+  return out;
+}
+
+function buildPlanet() {
+  const SEG = 320;
+  const geo = new THREE.SphereGeometry(R, SEG, SEG);
+  const pos = geo.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3();
+  const c = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).normalize();
+    const h = getHeight(v.x, v.y, v.z);
+    const r = R + h;
+    pos.setXYZ(i, v.x * r, v.y * r, v.z * r);
+    colorFor(h, c);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.95, metalness: 0.0
+  }));
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  scene.add(mesh);
+
+  const water = new THREE.Mesh(
+    new THREE.SphereGeometry(R + CFG.NIVEL_MAR - 0.4, 128, 96),
+    new THREE.MeshStandardMaterial({
+      color: 0x1b6ca8, transparent: true, opacity: 0.80,
+      roughness: 0.12, metalness: 0.25
+    })
+  );
+  scene.add(water);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   8 · VEGETACIÓN + ANIMALES + 🐝 PANALES/SETAS/AMAPOLAS
+   ═══════════════════════════════════════════════════════════ */
+const UP = new THREE.Vector3(0, 1, 0);
+const dummy = new THREE.Object3D();
+const _c = new THREE.Color();
+
+// -- Césped --
+const grassGeo = new THREE.ConeGeometry(0.15, 1.0, 5);
+grassGeo.translate(0, 0.5, 0);
+const grassMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff, roughness: 0.85, flatShading: true
+});
+
+// -- Haramagos --
+const bushGeo = new THREE.IcosahedronGeometry(0.85, 0);
+bushGeo.scale(1.3, 0.75, 1.3);
+bushGeo.translate(0, 0.55, 0);
+const bushMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff, roughness: 0.95, flatShading: true
+});
+
+function setGeoColor(geo, hex) {
+  const c = new THREE.Color(hex);
+  const n = geo.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i*3] = c.r; arr[i*3+1] = c.g; arr[i*3+2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
+// ── GUARROS (parametrizado por colores para reutilizar con blancos) ──
+function createPigGeoColors(C_CUERPO, C_OSCURO, C_HOCICO) {
+  const geos = [];
+
+  let body = new THREE.SphereGeometry(1, 9, 7);
+  body.scale(1.55, 0.95, 0.95);
+  body.translate(0, 1.35, 0);
+  geos.push(setGeoColor(body, C_CUERPO));
+
+  let head = new THREE.SphereGeometry(0.72, 8, 6);
+  head.scale(1.0, 0.92, 0.92);
+  head.translate(1.5, 1.45, 0);
+  geos.push(setGeoColor(head, C_CUERPO));
+
+  let snout = new THREE.CylinderGeometry(0.30, 0.36, 0.35, 7);
+  snout.rotateZ(Math.PI / 2);
+  snout.translate(2.15, 1.32, 0);
+  geos.push(setGeoColor(snout, C_HOCICO));
+
+  for (const sz of [-1, 1]) {
+    let ear = new THREE.ConeGeometry(0.26, 0.55, 4);
+    ear.rotateZ(-0.35);
+    ear.translate(1.32, 2.05, sz * 0.42);
+    geos.push(setGeoColor(ear, C_OSCURO));
+  }
+
+  for (const lx of [0.85, -0.85]) {
+    for (const lz of [0.42, -0.42]) {
+      let leg = new THREE.CylinderGeometry(0.19, 0.16, 0.85, 5);
+      leg.translate(lx, 0.42, lz);
+      geos.push(setGeoColor(leg, C_OSCURO));
+    }
+  }
+
+  let tail = new THREE.TorusGeometry(0.20, 0.07, 5, 7, Math.PI * 1.6);
+  tail.rotateY(Math.PI / 2);
+  tail.translate(-1.55, 1.75, 0);
+  geos.push(setGeoColor(tail, C_OSCURO));
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+const pigGeo      = createPigGeoColors(0xf2a6b8, 0xd97a92, 0xc96b85);
+const pigWhiteGeo = createPigGeoColors(0xf5efe6, 0xd8cfc4, 0xffb8c8);
+
+const pigMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+const pigWhiteMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+
+// ── JABALÍES ──
+function createJabaliGeo() {
+  const geos = [];
+  const C_CUERPO   = 0x8a5a2c;
+  const C_OSCURO   = 0x5c3a1c;
+  const C_HOCICO   = 0x74492a;
+  const C_COLMILLO = 0xf0e8d0;
+  const C_CERDA    = 0x4a2f16;
+
+  let body = new THREE.SphereGeometry(1, 9, 7);
+  body.scale(1.75, 1.0, 1.0);
+  body.translate(0, 1.45, 0);
+  geos.push(setGeoColor(body, C_CUERPO));
+
+  let head = new THREE.SphereGeometry(0.82, 8, 6);
+  head.scale(1.05, 1.0, 1.0);
+  head.translate(1.65, 1.5, 0);
+  geos.push(setGeoColor(head, C_CUERPO));
+
+  let snout = new THREE.CylinderGeometry(0.30, 0.40, 0.55, 7);
+  snout.rotateZ(Math.PI / 2);
+  snout.translate(2.4, 1.35, 0);
+  geos.push(setGeoColor(snout, C_HOCICO));
+
+  for (const nz of [-0.14, 0.14]) {
+    let nostril = new THREE.SphereGeometry(0.06, 5, 4);
+    nostril.translate(2.68, 1.35, nz);
+    geos.push(setGeoColor(nostril, C_OSCURO));
+  }
+
+  for (const sz of [-1, 1]) {
+    let ear = new THREE.ConeGeometry(0.32, 0.70, 4);
+    ear.rotateZ(-0.40);
+    ear.translate(1.42, 2.2, sz * 0.5);
+    geos.push(setGeoColor(ear, C_OSCURO));
+  }
+
+  for (const sz of [-1, 1]) {
+    let tusk = new THREE.ConeGeometry(0.11, 0.55, 5);
+    tusk.rotateZ(0.4);
+    tusk.rotateX(sz * 0.25);
+    tusk.translate(2.35, 1.75, sz * 0.22);
+    geos.push(setGeoColor(tusk, C_COLMILLO));
+  }
+
+  for (const lx of [0.95, -0.95]) {
+    for (const lz of [0.48, -0.48]) {
+      let leg = new THREE.CylinderGeometry(0.22, 0.18, 0.95, 5);
+      leg.translate(lx, 0.48, lz);
+      geos.push(setGeoColor(leg, C_OSCURO));
+    }
+  }
+
+  for (let i = 0; i < 9; i++) {
+    const t = -0.9 + i * 0.22;
+    let bristle = new THREE.ConeGeometry(0.09, 0.35, 4);
+    bristle.rotateZ(-0.15 + Math.random() * 0.3);
+    bristle.translate(t, 2.32, 0);
+    geos.push(setGeoColor(bristle, C_CERDA));
+  }
+
+  let tail = new THREE.CylinderGeometry(0.08, 0.05, 0.5, 5);
+  tail.rotateZ(0.9);
+  tail.translate(-1.75, 1.85, 0);
+  geos.push(setGeoColor(tail, C_OSCURO));
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const jabaliGeo = createJabaliGeo();
+const jabaliMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+
+// ── 🐝 PANALES ──
+function createPanaleGeo() {
+  const geos = [];
+  const C_HONEY = 0xc9871a;
+  const C_DARK  = 0x9a6410;
+  const C_HOLE  = 0x0a0500;
+
+  const layers = [
+    { r: 0.75, y: 0.35, tube: 0.28 },
+    { r: 0.88, y: 0.85, tube: 0.34 },
+    { r: 0.95, y: 1.35, tube: 0.36 },
+    { r: 0.90, y: 1.85, tube: 0.32 },
+    { r: 0.75, y: 2.30, tube: 0.26 },
+    { r: 0.52, y: 2.65, tube: 0.18 },
+  ];
+
+  for (const L of layers) {
+    const ring = new THREE.TorusGeometry(L.r, L.tube, 5, 14);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(0, L.y, 0);
+    geos.push(setGeoColor(ring, C_HONEY));
+  }
+
+  const cap = new THREE.SphereGeometry(0.5, 8, 6);
+  cap.scale(1, 0.5, 1);
+  cap.translate(0, 2.85, 0);
+  geos.push(setGeoColor(cap, C_DARK));
+
+  const entrance = new THREE.CylinderGeometry(0.16, 0.16, 0.4, 7);
+  entrance.rotateZ(Math.PI / 2);
+  entrance.translate(0.85, 1.2, 0);
+  geos.push(setGeoColor(entrance, C_HOLE));
+
+  const base = new THREE.CylinderGeometry(0.55, 0.4, 0.3, 8);
+  base.translate(0, 0.15, 0);
+  geos.push(setGeoColor(base, C_DARK));
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const panalGeo = createPanaleGeo();
+const panalMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+
+// ── 🐝 ABEJAS (naranja ámbar) ──
+function createAbejaGeo() {
+  const geos = [];
+  const C_ORANGE = 0xff8a1a;
+  const C_BLACK  = 0x1a1208;
+  const C_WING   = 0xd0e0ff;
+
+  const body = new THREE.SphereGeometry(0.15, 6, 5);
+  body.scale(1, 0.7, 1.6);
+  geos.push(setGeoColor(body, C_ORANGE));
+
+  const stripe1 = new THREE.SphereGeometry(0.13, 5, 4);
+  stripe1.scale(1, 0.7, 0.28);
+  stripe1.translate(0, 0, 0.04);
+  geos.push(setGeoColor(stripe1, C_BLACK));
+
+  const stripe2 = new THREE.SphereGeometry(0.11, 5, 4);
+  stripe2.scale(1, 0.65, 0.28);
+  stripe2.translate(0, 0, -0.10);
+  geos.push(setGeoColor(stripe2, C_BLACK));
+
+  const head = new THREE.SphereGeometry(0.10, 5, 4);
+  head.translate(0, 0.02, 0.20);
+  geos.push(setGeoColor(head, C_BLACK));
+
+  const wingL = new THREE.SphereGeometry(0.13, 4, 3);
+  wingL.scale(1, 0.08, 0.6);
+  wingL.translate(0.13, 0.10, 0);
+  geos.push(setGeoColor(wingL, C_WING));
+
+  const wingR = new THREE.SphereGeometry(0.13, 4, 3);
+  wingR.scale(1, 0.08, 0.6);
+  wingR.translate(-0.13, 0.10, 0);
+  geos.push(setGeoColor(wingR, C_WING));
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const abejaGeo = createAbejaGeo();
+const abejaMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 0.7, metalness: 0.0, flatShading: true
+});
+
+// ── 🍄 SETAS GIGANTES ──
+function createSetaGeo() {
+  const geos = [];
+  const C_STEM  = 0xf5e8d0;
+  const C_CAP   = 0xd02020;
+  const C_SPOT  = 0xffffee;
+  const C_GILLS = 0xc8a880;
+
+  const stem = new THREE.CylinderGeometry(0.35, 0.55, 3.5, 8);
+  stem.translate(0, 1.75, 0);
+  geos.push(setGeoColor(stem, C_STEM));
+
+  const cap = new THREE.SphereGeometry(1.8, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  cap.translate(0, 3.5, 0);
+  geos.push(setGeoColor(cap, C_CAP));
+
+  const gills = new THREE.CylinderGeometry(1.7, 1.7, 0.15, 12);
+  gills.translate(0, 3.5, 0);
+  geos.push(setGeoColor(gills, C_GILLS));
+
+  const numSpots = 6;
+  for (let i = 0; i < numSpots; i++) {
+    const angle = (i / numSpots) * Math.PI * 2 + Math.random() * 0.5;
+    const r = 0.6 + Math.random() * 0.8;
+    const hTop = 3.5 + Math.sqrt(Math.max(0, 1.8 * 1.8 - r * r));
+    const spot = new THREE.SphereGeometry(0.22 + Math.random() * 0.14, 6, 4);
+    spot.scale(1, 0.35, 1);
+    spot.translate(Math.cos(angle) * r, hTop - 0.05, Math.sin(angle) * r);
+    geos.push(setGeoColor(spot, C_SPOT));
+  }
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const setaGeo = createSetaGeo();
+const setaMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+
+// ── 🌺 AMAPOLAS GIGANTES ──
+function createAmapolaGeo() {
+  const geos = [];
+  const C_STEM   = 0x2a6a20;
+  const C_PETAL  = 0xd01010;
+  const C_PETAL2 = 0xa00808;
+  const C_CENTER = 0x101010;
+  const C_POLLEN = 0xf0d040;
+
+  const stem = new THREE.CylinderGeometry(0.15, 0.22, 4.5, 6);
+  stem.translate(0, 2.25, 0);
+  geos.push(setGeoColor(stem, C_STEM));
+
+  for (const sz of [-1, 1]) {
+    const leaf = new THREE.SphereGeometry(0.4, 5, 4);
+    leaf.scale(1.5, 0.2, 0.7);
+    leaf.rotateZ(-0.5 * sz);
+    leaf.translate(0.4 * sz, 1.5, 0);
+    geos.push(setGeoColor(leaf, C_STEM));
+  }
+
+  const numPetals = 5;
+  for (let i = 0; i < numPetals; i++) {
+    const angle = (i / numPetals) * Math.PI * 2;
+    const petal = new THREE.SphereGeometry(0.9, 8, 4);
+    petal.scale(1.3, 0.15, 0.85);
+    petal.rotateY(angle);
+    petal.rotateX(0.2);
+    petal.translate(
+      Math.cos(angle) * 0.9,
+      4.5,
+      Math.sin(angle) * 0.9
+    );
+    geos.push(setGeoColor(petal, i % 2 === 0 ? C_PETAL : C_PETAL2));
+  }
+
+  const center = new THREE.SphereGeometry(0.55, 8, 6);
+  center.scale(1, 0.5, 1);
+  center.translate(0, 4.6, 0);
+  geos.push(setGeoColor(center, C_CENTER));
+
+  const numPollen = 8;
+  for (let i = 0; i < numPollen; i++) {
+    const angle = (i / numPollen) * Math.PI * 2;
+    const r = 0.55;
+    const pollen = new THREE.SphereGeometry(0.07, 4, 3);
+    pollen.translate(
+      Math.cos(angle) * r,
+      4.65,
+      Math.sin(angle) * r
+    );
+    geos.push(setGeoColor(pollen, C_POLLEN));
+  }
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const amapolaGeo = createAmapolaGeo();
+const amapolaMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 1.0, metalness: 0.0, flatShading: true
+});
+
+// ── 🐝 AVISPAS (amarillas, más alargadas y afiladas) ──
+function createAvispaGeo() {
+  const geos = [];
+  const C_YELLOW = 0xffdd00;
+  const C_BLACK  = 0x0a0a0a;
+  const C_WING   = 0xc8d8ff;
+  const C_HEAD   = 0x1a1a0a;
+
+  const body = new THREE.SphereGeometry(0.13, 6, 5);
+  body.scale(1, 0.65, 1.8);
+  geos.push(setGeoColor(body, C_YELLOW));
+
+  const stripe1 = new THREE.SphereGeometry(0.11, 5, 4);
+  stripe1.scale(1, 0.65, 0.25);
+  stripe1.translate(0, 0, 0.06);
+  geos.push(setGeoColor(stripe1, C_BLACK));
+
+  const stripe2 = new THREE.SphereGeometry(0.10, 5, 4);
+  stripe2.scale(1, 0.6, 0.25);
+  stripe2.translate(0, 0, -0.08);
+  geos.push(setGeoColor(stripe2, C_BLACK));
+
+  const abdomen = new THREE.ConeGeometry(0.08, 0.15, 4);
+  abdomen.rotateX(Math.PI / 2);
+  abdomen.translate(0, 0, -0.26);
+  geos.push(setGeoColor(abdomen, C_BLACK));
+
+  const head = new THREE.SphereGeometry(0.12, 5, 4);
+  head.translate(0, 0.02, 0.22);
+  geos.push(setGeoColor(head, C_HEAD));
+
+  for (const sx of [-0.05, 0.05]) {
+    const ant = new THREE.CylinderGeometry(0.008, 0.005, 0.15, 4);
+    ant.rotateX(-Math.PI / 4);
+    ant.translate(sx, 0.12, 0.30);
+    geos.push(setGeoColor(ant, C_BLACK));
+  }
+
+  for (const sx of [-0.16, 0.16]) {
+    for (const sz of [-0.02, 0.06]) {
+      const wing = new THREE.SphereGeometry(0.16, 4, 3);
+      wing.scale(1, 0.06, 0.55);
+      wing.translate(sx, 0.10, sz);
+      geos.push(setGeoColor(wing, C_WING));
+    }
+  }
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const avispaGeo = createAvispaGeo();
+const avispaMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 0.7, metalness: 0.0, flatShading: true
+});
+
+// -- Motor de movimiento compartido --
+const _pigZ = new THREE.Vector3();
+const _pigAxis = new THREE.Vector3();
+const _pigM4 = new THREE.Matrix4();
+const _playerUpTmp = new THREE.Vector3();
+const _abejaWorldPos = new THREE.Vector3();
+const _abejaDrift = new THREE.Vector3();
+const _panalUpTmp = new THREE.Vector3();
+let pigTime = 0;
+let jabaliTime = 0;
+let abejaTime = 0;
+let avispaTime = 0;
+
+function placePig(im, i, pig, h, t) {
+  if (pig.dead) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(i, dummy.matrix);
+    return;
+  }
+  const groundH = Math.max(h, CFG.NIVEL_MAR);
+  const bob = Math.sin(t * 7 + pig.phase) * 0.05;
+  const r = R + groundH + bob * pig.scale;
+
+  dummy.position.copy(pig.dir).multiplyScalar(r);
+  _pigZ.crossVectors(pig.heading, pig.dir).normalize();
+  _pigM4.makeBasis(pig.heading, pig.dir, _pigZ);
+  dummy.quaternion.setFromRotationMatrix(_pigM4);
+  dummy.scale.setScalar(pig.scale);
+  dummy.updateMatrix();
+  im.setMatrixAt(i, dummy.matrix);
+}
+
+function placeAbeja(im, idx, bee, t) {
+  if (bee.dead) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    return;
+  }
+  const groundH = Math.max(getHeight(bee.dir.x, bee.dir.y, bee.dir.z), CFG.NIVEL_MAR);
+  const bob = Math.sin(t * 14 + bee.phase) * 0.35;
+  const r = R + groundH + bee.alt + bob;
+
+  dummy.position.copy(bee.dir).multiplyScalar(r);
+
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, bee.dir);
+  dummy.quaternion.copy(q);
+  dummy.scale.setScalar(bee.scale);
+  dummy.updateMatrix();
+  im.setMatrixAt(idx, dummy.matrix);
+}
+
+function placeAvispa(im, idx, w, t) {
+  if (w.dead) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    return;
+  }
+  const groundH = Math.max(getHeight(w.dir.x, w.dir.y, w.dir.z), CFG.NIVEL_MAR);
+  const bob = Math.sin(t * 16 + w.phase) * 0.22;
+  const r = R + groundH + w.alt + bob;
+
+  dummy.position.copy(w.dir).multiplyScalar(r);
+
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, w.dir);
+  dummy.quaternion.copy(q);
+  dummy.scale.setScalar(w.scale);
+  dummy.updateMatrix();
+  im.setMatrixAt(idx, dummy.matrix);
+}
+
+function placePanal(im, idx, panal) {
+  if (panal.broken) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    return;
+  }
+  dummy.position.copy(panal.worldPos);
+  _panalUpTmp.copy(panal.worldPos).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, _panalUpTmp);
+  dummy.quaternion.copy(q);
+  dummy.scale.setScalar(panal.scale || 1.0);
+  dummy.updateMatrix();
+  im.setMatrixAt(idx, dummy.matrix);
+}
+
+function placeSeta(im, idx, seta) {
+  if (seta.broken) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    return;
+  }
+  dummy.position.copy(seta.worldPos);
+  _panalUpTmp.copy(seta.worldPos).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, _panalUpTmp);
+  dummy.quaternion.copy(q);
+  dummy.scale.setScalar(seta.scale || 1.0);
+  dummy.updateMatrix();
+  im.setMatrixAt(idx, dummy.matrix);
+}
+
+function placeAmapola(im, idx, amapola) {
+  if (amapola.broken) {
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    return;
+  }
+  dummy.position.copy(amapola.worldPos);
+  _panalUpTmp.copy(amapola.worldPos).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, _panalUpTmp);
+  dummy.quaternion.copy(q);
+  dummy.scale.setScalar(amapola.scale || 1.0);
+  dummy.updateMatrix();
+  im.setMatrixAt(idx, dummy.matrix);
+}
+
+/* ── Bucle genérico para un grupo de cerdos (rosados o blancos) ── */
+function updatePigGroup(im, pigs, dt, t) {
+  for (let i = 0; i < pigs.length; i++) {
+    const p = pigs[i];
+    if (p.dead) {
+      if (!p.zeroed) { placePig(im, i, p, 0, 0); p.zeroed = true; }
+      continue;
+    }
+
+    const dotP = THREE.MathUtils.clamp(p.dir.dot(_playerUpTmp), -1, 1);
+    const arcDist = Math.acos(dotP) * R;
+
+    if (p.aggro) {
+      if (arcDist > PIG_DEAGGRO_DIST) {
+        p.aggro = false;
+        p.jitter = 0;
+        p.turnTimer = 1;
+      } else {
+        _pigAxis.crossVectors(p.dir, _playerUpTmp);
+        if (_pigAxis.lengthSq() > 1e-10) {
+          _pigAxis.normalize();
+          const stepAng = Math.min(arcDist, PIG_CHASE_SPEED * dt) / R;
+          p.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+          p.heading.copy(_playerUpTmp).addScaledVector(p.dir, -p.dir.dot(_playerUpTmp));
+          if (p.heading.lengthSq() > 1e-10) p.heading.normalize();
+        }
+        if (arcDist < PIG_ATTACK_RANGE && !isDead && flyH < 0.1) {
+          p.attackTimer -= dt;
+          if (p.attackTimer <= 0) {
+            p.attackTimer = PIG_ATTACK_CD;
+            damagePlayer(PIG_DMG, 'guarro');
+          }
+        }
+      }
+    } else {
+      p.turnTimer -= dt;
+      if (p.turnTimer <= 0) {
+        p.turnTimer = 1.5 + Math.random() * 3.5;
+        p.jitter = (Math.random() - 0.5) * 1.8;
+      }
+      p.heading.applyAxisAngle(p.dir, p.jitter * dt);
+      p.heading.addScaledVector(p.dir, -p.heading.dot(p.dir));
+      if (p.heading.lengthSq() < 1e-8) continue;
+      p.heading.normalize();
+      const stepAng = (p.speed * dt) / R;
+      _pigAxis.crossVectors(p.dir, p.heading).normalize();
+      p.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+      let h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+      if (h < CFG.NIVEL_MAR + 1.5 || h > 200) {
+        p.dir.applyAxisAngle(_pigAxis, -stepAng).normalize();
+        p.heading.negate();
+        p.jitter = 0;
+        p.turnTimer = 0.8;
+      }
+    }
+
+    const h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+    placePig(im, i, p, h, t);
+  }
+  im.instanceMatrix.needsUpdate = true;
+}
+
+function updatePigs(dt) {
+  pigTime += dt;
+  _playerUpTmp.copy(playerPos).normalize();
+
+  for (const g of chunks.values()) {
+    const im   = g.userData.pigIM;
+    const pigs = g.userData.pigs;
+    if (im && pigs && pigs.length > 0 && im.visible) {
+      updatePigGroup(im, pigs, dt, pigTime);
+    }
+
+    const imW   = g.userData.pigWhiteIM;
+    const pigsW = g.userData.pigsWhite;
+    if (imW && pigsW && pigsW.length > 0 && imW.visible) {
+      updatePigGroup(imW, pigsW, dt, pigTime);
+    }
+  }
+}
+
+function updateJabalies(dt) {
+  jabaliTime += dt;
+  _playerUpTmp.copy(playerPos).normalize();
+
+  for (const g of chunks.values()) {
+    const im = g.userData.jabaliIM;
+    const jabalies = g.userData.jabalies;
+    if (!im || !jabalies || jabalies.length === 0 || !im.visible) continue;
+
+    for (let i = 0; i < jabalies.length; i++) {
+      const p = jabalies[i];
+      if (p.dead) {
+        if (!p.zeroed) { placePig(im, i, p, 0, 0); p.zeroed = true; }
+        continue;
+      }
+
+      const dotP = THREE.MathUtils.clamp(p.dir.dot(_playerUpTmp), -1, 1);
+      const arcDist = Math.acos(dotP) * R;
+
+      if (p.aggro) {
+        if (arcDist > JABALI_DEAGGRO_DIST) {
+          p.aggro = false;
+          p.jitter = 0;
+          p.turnTimer = 1;
+        } else {
+          _pigAxis.crossVectors(p.dir, _playerUpTmp);
+          if (_pigAxis.lengthSq() > 1e-10) {
+            _pigAxis.normalize();
+            const stepAng = Math.min(arcDist, JABALI_CHASE_SPEED * dt) / R;
+            p.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+            p.heading.copy(_playerUpTmp).addScaledVector(p.dir, -p.dir.dot(_playerUpTmp));
+            if (p.heading.lengthSq() > 1e-10) p.heading.normalize();
+          }
+          if (arcDist < JABALI_ATTACK_RANGE && !isDead && flyH < 0.1) {
+            p.attackTimer -= dt;
+            if (p.attackTimer <= 0) {
+              p.attackTimer = JABALI_ATTACK_CD;
+              damagePlayer(JABALI_DMG, 'jabali');
+            }
+          }
+        }
+      } else {
+        p.turnTimer -= dt;
+        if (p.turnTimer <= 0) {
+          p.turnTimer = 2.0 + Math.random() * 3.5;
+          p.jitter = (Math.random() - 0.5) * 1.4;
+        }
+        p.heading.applyAxisAngle(p.dir, p.jitter * dt);
+        p.heading.addScaledVector(p.dir, -p.heading.dot(p.dir));
+        if (p.heading.lengthSq() < 1e-8) continue;
+        p.heading.normalize();
+        const stepAng = (p.speed * dt) / R;
+        _pigAxis.crossVectors(p.dir, p.heading).normalize();
+        p.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+        let h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+        if (h < CFG.NIVEL_MAR + 1.5 || h > 200) {
+          p.dir.applyAxisAngle(_pigAxis, -stepAng).normalize();
+          p.heading.negate();
+          p.jitter = 0;
+          p.turnTimer = 0.8;
+        }
+      }
+
+      const h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+      placePig(im, i, p, h, jabaliTime);
+    }
+    im.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function updateAbejas(dt) {
+  abejaTime += dt;
+  _playerUpTmp.copy(playerPos).normalize();
+  const playerR = playerPos.length();
+
+  for (const g of chunks.values()) {
+    const imPanal = g.userData.panalIM;
+    const imAbeja = g.userData.abejaIM;
+    const panales = g.userData.panales;
+    const abejas  = g.userData.abejas;
+    if (!imAbeja || !panales || !abejas) continue;
+
+    if (imPanal && imPanal.visible) {
+      for (let pi = 0; pi < panales.length; pi++) {
+        placePanal(imPanal, pi, panales[pi]);
+      }
+      imPanal.instanceMatrix.needsUpdate = true;
+    }
+
+    if (!imAbeja.visible) continue;
+
+    let beeIdx = 0;
+    for (const panal of panales) {
+      const beeIdleAlt = panal.alt + 1.2;
+
+      for (const bee of panal.bees) {
+        if (bee.dead) {
+          if (!bee.zeroed) { placeAbeja(imAbeja, beeIdx, bee, abejaTime); bee.zeroed = true; }
+          beeIdx++;
+          continue;
+        }
+
+        if (bee.aggressive) {
+          const dotP = THREE.MathUtils.clamp(bee.dir.dot(_playerUpTmp), -1, 1);
+          const arcDist = Math.acos(dotP) * R;
+
+          if (arcDist > ABEJA_DEAGGRO_DIST) {
+            bee.aggressive = false;
+            bee.driftTimer = 0;
+          } else {
+            _pigAxis.crossVectors(bee.dir, _playerUpTmp);
+            if (_pigAxis.lengthSq() > 1e-10) {
+              _pigAxis.normalize();
+              const stepAng = Math.min(arcDist, ABEJA_CHASE_SPEED * dt) / R;
+              bee.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+            }
+
+            const beeGroundH = Math.max(getHeight(bee.dir.x, bee.dir.y, bee.dir.z), CFG.NIVEL_MAR);
+            const targetAlt = Math.min(Math.max(1.0, playerR - R - beeGroundH), ABEJA_MAX_ALT);
+            bee.alt += (targetAlt - bee.alt) * Math.min(1, dt * 3);
+
+            const h = Math.max(getHeight(bee.dir.x, bee.dir.y, bee.dir.z), CFG.NIVEL_MAR);
+            _abejaWorldPos.copy(bee.dir).multiplyScalar(R + h + bee.alt);
+            const dist3D = _abejaWorldPos.distanceTo(playerPos);
+
+            if (dist3D < ABEJA_ATTACK_RANGE && !isDead) {
+              bee.attackTimer -= dt;
+              if (bee.attackTimer <= 0) {
+                bee.attackTimer = ABEJA_ATTACK_CD;
+                damagePlayer(ABEJA_DMG, 'abeja');
+              }
+            }
+          }
+        } else {
+          bee.driftTimer -= dt;
+          if (bee.driftTimer <= 0) {
+            bee.driftTimer = 1.5 + Math.random() * 3;
+            _abejaDrift.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+            _abejaDrift.addScaledVector(panal.dir, -_abejaDrift.dot(panal.dir));
+            if (_abejaDrift.lengthSq() > 1e-6) {
+              _abejaDrift.normalize().multiplyScalar(0.015 + Math.random() * 0.025);
+            }
+            bee.driftTarget = panal.dir.clone().add(_abejaDrift).normalize();
+          }
+
+          const targetDir = bee.driftTarget;
+          const dotT = THREE.MathUtils.clamp(bee.dir.dot(targetDir), -1, 1);
+          if (dotT < 0.99995) {
+            _pigAxis.crossVectors(bee.dir, targetDir);
+            if (_pigAxis.lengthSq() > 1e-10) {
+              _pigAxis.normalize();
+              const arcAngle = Math.acos(dotT);
+              const stepAng = Math.min(arcAngle, 3 * dt / R);
+              bee.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+            }
+          }
+
+          bee.alt += (beeIdleAlt - bee.alt) * Math.min(1, dt * 2);
+        }
+
+        placeAbeja(imAbeja, beeIdx, bee, abejaTime);
+        beeIdx++;
+      }
+    }
+    imAbeja.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function updateAvispas(dt) {
+  avispaTime += dt;
+  _playerUpTmp.copy(playerPos).normalize();
+  const playerR = playerPos.length();
+
+  for (const g of chunks.values()) {
+    const imSeta = g.userData.setaIM;
+    const imAmapola = g.userData.amapolaIM;
+    const imAvispa = g.userData.avispaIM;
+    const setas = g.userData.setas;
+    const amapolas = g.userData.amapolas;
+    const avispas = g.userData.avispas;
+
+    if (imSeta && imSeta.visible && setas) {
+      for (let i = 0; i < setas.length; i++) placeSeta(imSeta, i, setas[i]);
+      imSeta.instanceMatrix.needsUpdate = true;
+    }
+
+    if (imAmapola && imAmapola.visible && amapolas) {
+      for (let i = 0; i < amapolas.length; i++) placeAmapola(imAmapola, i, amapolas[i]);
+      imAmapola.instanceMatrix.needsUpdate = true;
+    }
+
+    if (!imAvispa || !imAvispa.visible || !avispas) continue;
+
+    for (let i = 0; i < avispas.length; i++) {
+      const w = avispas[i];
+      if (w.dead) {
+        if (!w.zeroed) { placeAvispa(imAvispa, i, w, avispaTime); w.zeroed = true; }
+        continue;
+      }
+
+      if (w.aggressive) {
+        const dotP = THREE.MathUtils.clamp(w.dir.dot(_playerUpTmp), -1, 1);
+        const arcDist = Math.acos(dotP) * R;
+
+        _pigAxis.crossVectors(w.dir, _playerUpTmp);
+        if (_pigAxis.lengthSq() > 1e-10) {
+          _pigAxis.normalize();
+          const stepAng = Math.min(arcDist, AVISPA_CHASE_SPEED * dt) / R;
+          w.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+        }
+
+        const wGroundH = Math.max(getHeight(w.dir.x, w.dir.y, w.dir.z), CFG.NIVEL_MAR);
+        const targetAlt = Math.min(Math.max(0.5, playerR - R - wGroundH), AVISPA_MAX_ALT);
+        w.alt += (targetAlt - w.alt) * Math.min(1, dt * 6);
+
+        const h = Math.max(getHeight(w.dir.x, w.dir.y, w.dir.z), CFG.NIVEL_MAR);
+        _abejaWorldPos.copy(w.dir).multiplyScalar(R + h + w.alt);
+        const dist3D = _abejaWorldPos.distanceTo(playerPos);
+
+        if (dist3D < AVISPA_ATTACK_RANGE && !isDead) {
+          w.attackTimer -= dt;
+          if (w.attackTimer <= 0) {
+            w.attackTimer = AVISPA_ATTACK_CD;
+            damagePlayer(AVISPA_DMG, 'avispa');
+          }
+        }
+      } else {
+        w.driftTimer -= dt;
+        if (w.driftTimer <= 0) {
+          w.driftTimer = 1.2 + Math.random() * 2.5;
+          _abejaDrift.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+          _abejaDrift.addScaledVector(w.nidoDir, -_abejaDrift.dot(w.nidoDir));
+          if (_abejaDrift.lengthSq() > 1e-6) {
+            _abejaDrift.normalize().multiplyScalar(0.01 + Math.random() * 0.02);
+          }
+          w.driftTarget = w.nidoDir.clone().add(_abejaDrift).normalize();
+        }
+
+        const targetDir = w.driftTarget;
+        const dotT = THREE.MathUtils.clamp(w.dir.dot(targetDir), -1, 1);
+        if (dotT < 0.99995) {
+          _pigAxis.crossVectors(w.dir, targetDir);
+          if (_pigAxis.lengthSq() > 1e-10) {
+            _pigAxis.normalize();
+            const arcAngle = Math.acos(dotT);
+            const stepAng = Math.min(arcAngle, 4 * dt / R);
+            w.dir.applyAxisAngle(_pigAxis, stepAng).normalize();
+          }
+        }
+
+        w.alt += (w.nidoAlt - w.alt) * Math.min(1, dt * 2);
+      }
+
+      placeAvispa(imAvispa, i, w, avispaTime);
+    }
+    imAvispa.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// -- Generador de Troncos con Raíces Fúlcreas --
+function createTrunkGeo() {
+  const geos = [];
+  const trunk = new THREE.CylinderGeometry(0.7, 1.1, 18, 7);
+  trunk.translate(0, 9, 0);
+  geos.push(trunk);
+
+  const numRoots = 4;
+  for (let i = 0; i < numRoots; i++) {
+    const root = new THREE.CylinderGeometry(0.2, 0.9, 10, 6);
+    root.translate(0, -5, 0); 
+    root.rotateX(-Math.PI / 3.2); 
+    root.translate(0, 5, 0.5); 
+    root.rotateY(i * Math.PI / 2);
+    geos.push(root);
+  }
+
+  const merged = mergeGeometries(geos, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+const trunkGeo = createTrunkGeo();
+
+const leafGeo1 = new THREE.DodecahedronGeometry(8, 0);
+leafGeo1.scale(1.3, 0.6, 1.3);
+const leafGeo2 = new THREE.DodecahedronGeometry(6, 0);
+leafGeo2.scale(1.2, 0.7, 1.2);
+const leafGeo3 = new THREE.DodecahedronGeometry(5, 0);
+leafGeo3.scale(1.1, 0.8, 1.1);
+
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8B5A2B, roughness: 1, flatShading: true });
+const leafMat1 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+const leafMat2 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+const leafMat3 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+
+function plantTree(trunks, leaves1, leaves2, leaves3, i, dir, radius, s, rng) {
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, dir);
+  const bx = dir.x * radius, by = dir.y * radius, bz = dir.z * radius;
+  const trunkH = 18 * s;
+
+  dummy.position.set(bx, by, bz);
+  dummy.quaternion.copy(q);
+  dummy.scale.set(s, s, s);
+  dummy.updateMatrix();
+  trunks.setMatrixAt(i, dummy.matrix);
+
+  _c.setHSL(0.28 + rng() * 0.06, 0.65 + rng() * 0.25, 0.25 + rng() * 0.15);
+
+  const h1 = trunkH - 1 * s;
+  dummy.position.set(bx + dir.x * h1, by + dir.y * h1, bz + dir.z * h1);
+  dummy.scale.set(s * 1.4, s * 1.4, s * 1.4);
+  dummy.rotateY(rng() * Math.PI * 2);
+  dummy.updateMatrix();
+  leaves1.setMatrixAt(i, dummy.matrix);
+  leaves1.setColorAt(i, _c);
+
+  const h2 = trunkH + 4 * s;
+  dummy.position.set(
+    bx + dir.x * h2 + (rng() - 0.5) * 5 * s,
+    by + dir.y * h2 + (rng() - 0.5) * 5 * s,
+    bz + dir.z * h2 + (rng() - 0.5) * 5 * s
+  );
+  dummy.scale.set(s * 1.0, s * 1.0, s * 1.0);
+  dummy.rotateY(rng() * Math.PI * 2);
+  dummy.updateMatrix();
+  leaves2.setMatrixAt(i, dummy.matrix);
+  leaves2.setColorAt(i, _c);
+
+  const h3 = trunkH - 5 * s;
+  dummy.position.set(
+    bx + dir.x * h3 + (rng() - 0.5) * 10 * s,
+    by + dir.y * h3 + (rng() - 0.5) * 10 * s,
+    bz + dir.z * h3 + (rng() - 0.5) * 10 * s
+  );
+  dummy.scale.set(s * 0.9, s * 0.9, s * 0.9);
+  dummy.rotateY(rng() * Math.PI * 2);
+  dummy.updateMatrix();
+  leaves3.setMatrixAt(i, dummy.matrix);
+  leaves3.setColorAt(i, _c);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   9 · CHUNKS
+   ═══════════════════════════════════════════════════════════ */
+const chunks  = new Map();
+const pending = [];
+
+const chunkCenters = [];
+for (let f = 0; f < 6; f++) {
+  for (let cx = 0; cx < CFG.CARAS; cx++) {
+    for (let cy = 0; cy < CFG.CARAS; cy++) {
+      const a = -1 + (cx + 0.5) * (2 / CFG.CARAS);
+      const b = -1 + (cy + 0.5) * (2 / CFG.CARAS);
+      const face = FACES[f];
+      const p = face.n.clone().addScaledVector(face.u, a).addScaledVector(face.v, b);
+      const dir = cubeToSphere(p, new THREE.Vector3()).normalize();
+      chunkCenters.push({ f, cx, cy, dir });
+    }
+  }
+}
+
+const _p = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+function createChunk(f, cx, cy, dir) {
+  const key = f + ':' + cx + ':' + cy;
+  if (chunks.has(key)) return;
+
+  const face = FACES[f];
+  const step = 2 / CFG.CARAS;
+  const a0 = -1 + cx * step;
+  const b0 = -1 + cy * step;
+  const rng = mulberry32(((f * 73856093) ^ (cx * 19349663) ^ (cy * 83492791)) | 0);
+
+  const group = new THREE.Group();
+
+  // CÉSPED
+  const grass = new THREE.InstancedMesh(grassGeo, grassMat, CFG.CESPED);
+  grass.castShadow = CFG.SOMBRAS_CESPED;
+  grass.receiveShadow = CFG.SOMBRAS_CESPED_RECIBE;
+  let nGrass = 0;
+
+  for (let i = 0; i < CFG.CESPED; i++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 2 || h > 150) continue;
+
+    dummy.position.copy(_d).multiplyScalar(R + h);
+    dummy.quaternion.setFromUnitVectors(UP, _d);
+    dummy.rotateY(rng() * Math.PI * 2);
+    const s = 0.8 + rng() * 1.0;
+    dummy.scale.set(s, s * (0.65 + rng() * 0.55), s);
+    dummy.updateMatrix();
+    grass.setMatrixAt(nGrass, dummy.matrix);
+
+    _c.setHSL(0.27 + rng() * 0.07, 0.70, 0.28 + rng() * 0.20);
+    grass.setColorAt(nGrass, _c);
+    nGrass++;
+  }
+  grass.count = nGrass;
+  grass.instanceMatrix.needsUpdate = true;
+  if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
+  grass.computeBoundingSphere();
+  group.add(grass);
+
+  // ÁRBOLES
+  const trunkIM = new THREE.InstancedMesh(trunkGeo, trunkMat, CFG.ARBOLES);
+  const leaf1IM = new THREE.InstancedMesh(leafGeo1, leafMat1, CFG.ARBOLES);
+  const leaf2IM = new THREE.InstancedMesh(leafGeo2, leafMat2, CFG.ARBOLES);
+  const leaf3IM = new THREE.InstancedMesh(leafGeo3, leafMat3, CFG.ARBOLES);
+
+  trunkIM.castShadow = leaf1IM.castShadow = leaf2IM.castShadow = leaf3IM.castShadow = true;
+  trunkIM.receiveShadow = leaf1IM.receiveShadow = leaf2IM.receiveShadow = leaf3IM.receiveShadow = true;
+
+  const placed = [];
+  let nTree = 0;
+  for (let att = 0; att < 120 && nTree < CFG.ARBOLES; att++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 3 || h > 130) continue;
+
+    let ok = true;
+    for (const q of placed) if (q.dir.distanceTo(_d) < 0.035) { ok = false; break; }
+    if (!ok) continue;
+
+    const escalaArbol = CFG.TAMANO_ARBOL * (1.0 + rng() * 0.8);
+    placed.push({ dir: _d.clone(), groundH: h, scale: escalaArbol });
+    plantTree(trunkIM, leaf1IM, leaf2IM, leaf3IM, nTree, _d, R + h, escalaArbol, rng);
+    nTree++;
+  }
+
+  trunkIM.count = leaf1IM.count = leaf2IM.count = leaf3IM.count = nTree;
+  [trunkIM, leaf1IM, leaf2IM, leaf3IM].forEach(m => {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+  });
+  group.add(trunkIM, leaf1IM, leaf2IM, leaf3IM);
+
+  // HARAMAJOS
+  const bushIM = new THREE.InstancedMesh(bushGeo, bushMat, CFG.HARAMAJOS);
+  bushIM.castShadow = true;
+  bushIM.receiveShadow = true;
+  let nBush = 0;
+  for (let att = 0; att < 160 && nBush < CFG.HARAMAJOS; att++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 2 || h > 170) continue;
+
+    dummy.position.copy(_d).multiplyScalar(R + h);
+    dummy.quaternion.setFromUnitVectors(UP, _d);
+    dummy.rotateY(rng() * Math.PI * 2);
+    const s = 0.8 + rng() * 1.5;
+    dummy.scale.set(s, s * (0.7 + rng() * 0.6), s);
+    dummy.updateMatrix();
+    bushIM.setMatrixAt(nBush, dummy.matrix);
+
+    _c.setHSL(0.24 + rng() * 0.10, 0.55 + rng() * 0.35, 0.20 + rng() * 0.22);
+    bushIM.setColorAt(nBush, _c);
+    nBush++;
+  }
+  bushIM.count = nBush;
+  bushIM.instanceMatrix.needsUpdate = true;
+  if (bushIM.instanceColor) bushIM.instanceColor.needsUpdate = true;
+  bushIM.computeBoundingSphere();
+  group.add(bushIM);
+
+  // GUARROS ROSADOS
+  const pigIM = new THREE.InstancedMesh(pigGeo, pigMat, CFG.GUARROS);
+  pigIM.castShadow = true;
+  pigIM.receiveShadow = true;
+  pigIM.frustumCulled = false;
+  pigIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const pigData = [];
+  for (let att = 0; att < 120 && pigData.length < CFG.GUARROS; att++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 2 || h > 120) continue;
+
+    const heading = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+    heading.addScaledVector(_d, -heading.dot(_d));
+    if (heading.lengthSq() < 1e-6) continue;
+    heading.normalize();
+
+    const pig = {
+      dir: _d.clone(),
+      heading,
+      speed: 1.6 + rng() * 2.2,
+      jitter: 0,
+      turnTimer: rng() * 3,
+      scale: 0.9 + rng() * 0.9,
+      phase: rng() * Math.PI * 2,
+      health: PIG_HP,
+      aggro: false,
+      dead: false,
+      zeroed: false,
+      attackTimer: 0.8,
+    };
+
+    const idx = pigData.length;
+    pigData.push(pig);
+    placePig(pigIM, idx, pig, h, 0);
+
+    _c.setHSL(0.95 + rng() * 0.06, 0.25 + rng() * 0.20, 0.75 + rng() * 0.20);
+    pigIM.setColorAt(idx, _c);
+  }
+  pigIM.count = pigData.length;
+  pigIM.instanceMatrix.needsUpdate = true;
+  if (pigIM.instanceColor) pigIM.instanceColor.needsUpdate = true;
+  group.add(pigIM);
+
+  // GUARROS BLANCOS
+  const pigWhiteIM = new THREE.InstancedMesh(pigWhiteGeo, pigWhiteMat, CFG.GUARROS_BLANCOS);
+  pigWhiteIM.castShadow = true;
+  pigWhiteIM.receiveShadow = true;
+  pigWhiteIM.frustumCulled = false;
+  pigWhiteIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const pigWhiteData = [];
+  for (let att = 0; att < 120 && pigWhiteData.length < CFG.GUARROS_BLANCOS; att++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 2 || h > 120) continue;
+
+    const heading = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+    heading.addScaledVector(_d, -heading.dot(_d));
+    if (heading.lengthSq() < 1e-6) continue;
+    heading.normalize();
+
+    const pigW = {
+      dir: _d.clone(),
+      heading,
+      speed: 1.6 + rng() * 2.2,
+      jitter: 0,
+      turnTimer: rng() * 3,
+      scale: 0.9 + rng() * 0.9,
+      phase: rng() * Math.PI * 2,
+      health: PIG_HP,
+      aggro: false,
+      dead: false,
+      zeroed: false,
+      attackTimer: 0.8,
+    };
+
+    const idx = pigWhiteData.length;
+    pigWhiteData.push(pigW);
+    placePig(pigWhiteIM, idx, pigW, h, 0);
+
+    _c.setHSL(0.08, 0.05 + rng() * 0.05, 0.90 + rng() * 0.08);
+    pigWhiteIM.setColorAt(idx, _c);
+  }
+  pigWhiteIM.count = pigWhiteData.length;
+  pigWhiteIM.instanceMatrix.needsUpdate = true;
+  if (pigWhiteIM.instanceColor) pigWhiteIM.instanceColor.needsUpdate = true;
+  group.add(pigWhiteIM);
+
+  // JABALÍES
+  const jabaliIM = new THREE.InstancedMesh(jabaliGeo, jabaliMat, CFG.JABALIES);
+  jabaliIM.castShadow = true;
+  jabaliIM.receiveShadow = true;
+  jabaliIM.frustumCulled = false;
+  jabaliIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const jabaliData = [];
+  for (let att = 0; att < 120 && jabaliData.length < CFG.JABALIES; att++) {
+    const a = a0 + rng() * step;
+    const b = b0 + rng() * step;
+    _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+    cubeToSphere(_p, _d).normalize();
+
+    const h = getHeight(_d.x, _d.y, _d.z);
+    if (h < CFG.NIVEL_MAR + 3 || h > 160) continue;
+
+    const heading = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+    heading.addScaledVector(_d, -heading.dot(_d));
+    if (heading.lengthSq() < 1e-6) continue;
+    heading.normalize();
+
+    const jab = {
+      dir: _d.clone(),
+      heading,
+      speed: 1.8 + rng() * 2.0,
+      jitter: 0,
+      turnTimer: rng() * 3,
+      scale: 1.1 + rng() * 1.0,
+      phase: rng() * Math.PI * 2,
+      health: JABALI_HP,
+      aggro: false,
+      dead: false,
+      zeroed: false,
+      attackTimer: 0.6,
+    };
+
+    const idx = jabaliData.length;
+    jabaliData.push(jab);
+    placePig(jabaliIM, idx, jab, h, 0);
+
+    _c.setHSL(0.07 + rng() * 0.05, 0.30 + rng() * 0.20, 0.72 + rng() * 0.22);
+    jabaliIM.setColorAt(idx, _c);
+  }
+  jabaliIM.count = jabaliData.length;
+  jabaliIM.instanceMatrix.needsUpdate = true;
+  if (jabaliIM.instanceColor) jabaliIM.instanceColor.needsUpdate = true;
+  group.add(jabaliIM);
+
+  // 🐝 PANALES
+  const panalIM = new THREE.InstancedMesh(panalGeo, panalMat, CFG.PANALES);
+  panalIM.castShadow = true;
+  panalIM.receiveShadow = true;
+  panalIM.frustumCulled = false;
+  panalIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const abejaIM = new THREE.InstancedMesh(abejaGeo, abejaMat, CFG.PANALES * CFG.ABEJAS_POR_PANAL);
+  abejaIM.castShadow = false;
+  abejaIM.receiveShadow = false;
+  abejaIM.frustumCulled = false;
+  abejaIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const panalData = [];
+  const abejaData = [];
+
+  if (placed.length > 0) {
+    const treeCandidates = [...placed].sort(() => rng() - 0.5);
+
+    for (let p = 0; p < CFG.PANALES && p < treeCandidates.length; p++) {
+      const tree = treeCandidates[p];
+      const trunkH = 18 * tree.scale;
+      const panalAlt = trunkH * (0.35 + rng() * 0.20);
+
+      const tangent = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+      tangent.addScaledVector(tree.dir, -tangent.dot(tree.dir));
+      if (tangent.lengthSq() < 1e-6) tangent.set(1, 0, 0);
+      tangent.normalize();
+
+      const offsetAmount = 0.9 * tree.scale + 0.4;
+      const rBase = R + Math.max(tree.groundH, CFG.NIVEL_MAR) + panalAlt;
+      const worldPos = tree.dir.clone().multiplyScalar(rBase)
+        .addScaledVector(tangent, offsetAmount);
+
+      const panalScale = 0.8 + rng() * 0.4;
+      const bees = [];
+      for (let b = 0; b < CFG.ABEJAS_POR_PANAL; b++) {
+        const beeTangent = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+        beeTangent.addScaledVector(tree.dir, -beeTangent.dot(tree.dir));
+        if (beeTangent.lengthSq() < 1e-6) beeTangent.set(1, 0, 0);
+        beeTangent.normalize().multiplyScalar(0.008 + rng() * 0.020);
+        const beeDir = tree.dir.clone().add(beeTangent).normalize();
+
+        const bee = {
+          dir: beeDir,
+          alt: panalAlt + 1.2 + rng() * 1.5,
+          scale: 1.2 + rng() * 0.6,
+          phase: rng() * Math.PI * 2,
+          health: ABEJA_HP,
+          dead: false,
+          zeroed: false,
+          aggressive: false,
+          attackTimer: rng() * 1.5,
+          driftTimer: rng() * 2,
+          driftTarget: tree.dir.clone(),
+        };
+        bees.push(bee);
+        abejaData.push(bee);
+      }
+
+      panalData.push({
+        dir: tree.dir.clone(),
+        alt: panalAlt,
+        groundH: tree.groundH,
+        worldPos: worldPos,
+        scale: panalScale,
+        broken: false,
+        bees: bees,
+      });
+    }
+  }
+
+  for (let pi = 0; pi < panalData.length; pi++) placePanal(panalIM, pi, panalData[pi]);
+  panalIM.count = panalData.length;
+  panalIM.instanceMatrix.needsUpdate = true;
+
+  for (let bi = 0; bi < abejaData.length; bi++) placeAbeja(abejaIM, bi, abejaData[bi], 0);
+  abejaIM.count = abejaData.length;
+  abejaIM.instanceMatrix.needsUpdate = true;
+
+  group.add(panalIM, abejaIM);
+
+  // 🍄 SETAS GIGANTES + 🌺 AMAPOLAS GIGANTES + 🐝 AVISPAS
+  const setaIM = new THREE.InstancedMesh(setaGeo, setaMat, CFG.SETAS);
+  setaIM.castShadow = true;
+  setaIM.receiveShadow = true;
+  setaIM.frustumCulled = false;
+
+  const amapolaIM = new THREE.InstancedMesh(amapolaGeo, amapolaMat, CFG.AMAPOLAS);
+  amapolaIM.castShadow = true;
+  amapolaIM.receiveShadow = true;
+  amapolaIM.frustumCulled = false;
+
+  const totalAvispas = (CFG.SETAS + CFG.AMAPOLAS) * CFG.AVISPAS_POR_NIDO;
+  const avispaIM = new THREE.InstancedMesh(avispaGeo, avispaMat, totalAvispas);
+  avispaIM.castShadow = false;
+  avispaIM.receiveShadow = false;
+  avispaIM.frustumCulled = false;
+  avispaIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const setaData = [];
+  const amapolaData = [];
+  const avispaData = [];
+
+  for (let s = 0; s < CFG.SETAS; s++) {
+    let setaDir = null, setaGroundH = 0;
+    for (let att = 0; att < 80; att++) {
+      const a = a0 + rng() * step;
+      const b = b0 + rng() * step;
+      _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+      cubeToSphere(_p, _d).normalize();
+      const h = getHeight(_d.x, _d.y, _d.z);
+      if (h < CFG.NIVEL_MAR + 3 || h > 100) continue;
+      setaDir = _d.clone();
+      setaGroundH = h;
+      break;
+    }
+    if (!setaDir) continue;
+
+    const setaScale = 0.8 + rng() * 0.4;
+    const setaWorldPos = setaDir.clone().multiplyScalar(R + setaGroundH);
+    const nidoTopAlt = 4.2 * setaScale;
+
+    const wasps = [];
+    for (let w = 0; w < CFG.AVISPAS_POR_NIDO; w++) {
+      const waspOffset = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+      waspOffset.addScaledVector(setaDir, -waspOffset.dot(setaDir));
+      if (waspOffset.lengthSq() < 1e-6) waspOffset.set(1, 0, 0);
+      waspOffset.normalize().multiplyScalar(0.005 + rng() * 0.015);
+      const waspDir = setaDir.clone().add(waspOffset).normalize();
+
+      const wasp = {
+        dir: waspDir,
+        alt: nidoTopAlt + 0.5 + rng() * 0.5,
+        scale: 0.45,
+        phase: rng() * Math.PI * 2,
+        health: AVISPA_HP,
+        dead: false,
+        zeroed: false,
+        aggressive: false,
+        attackTimer: rng() * 1.5,
+        driftTimer: rng() * 2,
+        driftTarget: setaDir.clone(),
+        nidoDir: setaDir.clone(),
+        nidoAlt: nidoTopAlt + 0.5,
+      };
+      wasps.push(wasp);
+      avispaData.push(wasp);
+    }
+
+    setaData.push({
+      type: 'seta',
+      dir: setaDir,
+      worldPos: setaWorldPos,
+      groundH: setaGroundH,
+      scale: setaScale,
+      triggered: false,
+      broken: false,
+      wasps: wasps,
+    });
+  }
+
+  for (let am = 0; am < CFG.AMAPOLAS; am++) {
+    let amapolaDir = null, amapolaGroundH = 0;
+    for (let att = 0; att < 80; att++) {
+      const a = a0 + rng() * step;
+      const b = b0 + rng() * step;
+      _p.copy(face.n).addScaledVector(face.u, a).addScaledVector(face.v, b);
+      cubeToSphere(_p, _d).normalize();
+      const h = getHeight(_d.x, _d.y, _d.z);
+      if (h < CFG.NIVEL_MAR + 3 || h > 100) continue;
+      amapolaDir = _d.clone();
+      amapolaGroundH = h;
+      break;
+    }
+    if (!amapolaDir) continue;
+
+    const amapolaScale = 0.8 + rng() * 0.4;
+    const amapolaWorldPos = amapolaDir.clone().multiplyScalar(R + amapolaGroundH);
+    const nidoTopAlt = 5.2 * amapolaScale;
+
+    const wasps = [];
+    for (let w = 0; w < CFG.AVISPAS_POR_NIDO; w++) {
+      const waspOffset = new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5);
+      waspOffset.addScaledVector(amapolaDir, -waspOffset.dot(amapolaDir));
+      if (waspOffset.lengthSq() < 1e-6) waspOffset.set(1, 0, 0);
+      waspOffset.normalize().multiplyScalar(0.005 + rng() * 0.015);
+      const waspDir = amapolaDir.clone().add(waspOffset).normalize();
+
+      const wasp = {
+        dir: waspDir,
+        alt: nidoTopAlt + 0.5 + rng() * 0.5,
+        scale: 0.45,
+        phase: rng() * Math.PI * 2,
+        health: AVISPA_HP,
+        dead: false,
+        zeroed: false,
+        aggressive: false,
+        attackTimer: rng() * 1.5,
+        driftTimer: rng() * 2,
+        driftTarget: amapolaDir.clone(),
+        nidoDir: amapolaDir.clone(),
+        nidoAlt: nidoTopAlt + 0.5,
+      };
+      wasps.push(wasp);
+      avispaData.push(wasp);
+    }
+
+    amapolaData.push({
+      type: 'amapola',
+      dir: amapolaDir,
+      worldPos: amapolaWorldPos,
+      groundH: amapolaGroundH,
+      scale: amapolaScale,
+      triggered: false,
+      broken: false,
+      wasps: wasps,
+    });
+  }
+
+  for (let i = 0; i < setaData.length; i++) placeSeta(setaIM, i, setaData[i]);
+  setaIM.count = setaData.length;
+  setaIM.instanceMatrix.needsUpdate = true;
+
+  for (let i = 0; i < amapolaData.length; i++) placeAmapola(amapolaIM, i, amapolaData[i]);
+  amapolaIM.count = amapolaData.length;
+  amapolaIM.instanceMatrix.needsUpdate = true;
+
+  for (let i = 0; i < avispaData.length; i++) {
+    placeAvispa(avispaIM, i, avispaData[i], 0);
+    _c.setHSL(0.13 + rng() * 0.04, 0.85 + rng() * 0.15, 0.55 + rng() * 0.15);
+    avispaIM.setColorAt(i, _c);
+  }
+  avispaIM.count = avispaData.length;
+  avispaIM.instanceMatrix.needsUpdate = true;
+  if (avispaIM.instanceColor) avispaIM.instanceColor.needsUpdate = true;
+
+  group.add(setaIM, amapolaIM, avispaIM);
+
+  group.userData = {
+    grass,
+    trees: [trunkIM, leaf1IM, leaf2IM, leaf3IM],
+    bushes: bushIM,
+    pigIM,
+    pigs: pigData,
+    pigWhiteIM,
+    pigsWhite: pigWhiteData,
+    jabaliIM,
+    jabalies: jabaliData,
+    panalIM,
+    panales: panalData,
+    abejaIM,
+    abejas: abejaData,
+    setaIM,
+    setas: setaData,
+    amapolaIM,
+    amapolas: amapolaData,
+    avispaIM,
+    avispas: avispaData,
+    dir: dir,
+    grassOn: true
+  };
+  scene.add(group);
+  chunks.set(key, group);
+}
+
+function removeChunk(key) {
+  const g = chunks.get(key);
+  if (!g) return;
+  scene.remove(g);
+  g.traverse(o => { if (o.isInstancedMesh) o.dispose(); });
+  chunks.delete(key);
+}
+
+function updateChunks() {
+  const pd = _p.copy(playerPos).normalize();
+  const cosLimit = Math.cos((CFG.RADIO_CHUNKS + 1) * CHUNK_ANG);
+  const wanted = new Set();
+  pending.length = 0;
+  for (const c of chunkCenters) {
+    const dot = c.dir.dot(pd);
+    if (dot <= cosLimit) continue;
+    const key = c.f + ':' + c.cx + ':' + c.cy;
+    wanted.add(key);
+    if (!chunks.has(key)) pending.push({ f: c.f, cx: c.cx, cy: c.cy, dot, dir: c.dir });
+  }
+  for (const key of [...chunks.keys()]) if (!wanted.has(key)) removeChunk(key);
+  pending.sort((a, b) => b.dot - a.dot);
+}
+
+function updateVegetation() {
+  const pd = _p.copy(playerPos).normalize();
+  const cosGrassLimit = Math.cos((CFG.RADIO_CESPED + 1) * CHUNK_ANG);
+  const cosBushLimit  = Math.cos((CFG.RADIO_HARAMAJOS + 1) * CHUNK_ANG);
+  const cosPigLimit   = Math.cos((CFG.RADIO_GUARROS + 1) * CHUNK_ANG);
+  const cosJabLimit   = Math.cos((CFG.RADIO_JABALIES + 1) * CHUNK_ANG);
+  const cosPanalLimit = Math.cos((CFG.RADIO_PANALES + 1) * CHUNK_ANG);
+  const cosAvispaLimit = Math.cos((CFG.RADIO_AVISPAS + 1) * CHUNK_ANG);
+  const flying = flyH >= 0.15;
+
+  for (const g of chunks.values()) {
+    if (!g.userData.dir) continue;
+    const dot = g.userData.dir.dot(pd);
+    
+    const grassVisible = !flying && (dot > cosGrassLimit);
+    const bushVisible  = !flying && (dot > cosBushLimit);
+    const treeVisible  = !flying;
+    const pigVisible   = !flying && (dot > cosPigLimit);
+    const jabVisible   = !flying && (dot > cosJabLimit);
+    const panalVisible = !flying && (dot > cosPanalLimit);
+    const setaVisible  = !flying && (dot > cosAvispaLimit);
+    const amapolaVisible = !flying && (dot > cosAvispaLimit);
+
+    let anyAggro = false;
+    if (g.userData.avispas) {
+      for (const w of g.userData.avispas) {
+        if (w.aggressive && !w.dead) { anyAggro = true; break; }
+      }
+    }
+    const avispaVisible = (dot > cosAvispaLimit) && (!flying || anyAggro);
+
+    if (g.userData.grass.visible !== grassVisible) g.userData.grass.visible = grassVisible;
+    if (g.userData.bushes && g.userData.bushes.visible !== bushVisible) g.userData.bushes.visible = bushVisible;
+    for (const t of g.userData.trees) {
+      if (t.visible !== treeVisible) t.visible = treeVisible;
+    }
+    if (g.userData.pigIM && g.userData.pigIM.visible !== pigVisible) {
+      g.userData.pigIM.visible = pigVisible;
+    }
+    if (g.userData.pigWhiteIM && g.userData.pigWhiteIM.visible !== pigVisible) {
+      g.userData.pigWhiteIM.visible = pigVisible;
+    }
+    if (g.userData.jabaliIM && g.userData.jabaliIM.visible !== jabVisible) {
+      g.userData.jabaliIM.visible = jabVisible;
+    }
+    if (g.userData.panalIM && g.userData.panalIM.visible !== panalVisible) {
+      g.userData.panalIM.visible = panalVisible;
+    }
+    if (g.userData.abejaIM && g.userData.abejaIM.visible !== panalVisible) {
+      g.userData.abejaIM.visible = panalVisible;
+    }
+    if (g.userData.setaIM && g.userData.setaIM.visible !== setaVisible) {
+      g.userData.setaIM.visible = setaVisible;
+    }
+    if (g.userData.amapolaIM && g.userData.amapolaIM.visible !== amapolaVisible) {
+      g.userData.amapolaIM.visible = amapolaVisible;
+    }
+    if (g.userData.avispaIM && g.userData.avispaIM.visible !== avispaVisible) {
+      g.userData.avispaIM.visible = avispaVisible;
+    }
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   10 · JUGADOR, CONTROLES Y COMBATE
+   ═══════════════════════════════════════════════════════════ */
+const playerPos = new THREE.Vector3();
+const playerForward = new THREE.Vector3();
+let pitch = 0, jumpY = 0, jumpVel = 0;
+let flyH = 0, flyTarget = 0;
+const keys = Object.create(null);
+
+let dayTime = 0.25;
+let sunPhaseOffset = 0;
+
+let playerHealth   = MAX_HEALTH;
+let isDead         = false;
+let attackCooldown = 0;
+let damageFlash    = 0;
+let camShake       = 0;
+let lastDamageTime = 0;
+let lastDamageSource = '';
+
+const healthFillEl  = document.getElementById('healthfill');
+const damageFlashEl = document.getElementById('damageflash');
+const crossEl       = document.getElementById('cross');
+const deathOverlay  = document.getElementById('deathoverlay');
+
+function updateHealthBar() {
+  const pct = Math.max(0, Math.min(1, playerHealth / MAX_HEALTH));
+  healthFillEl.style.width = (pct * 100) + '%';
+  if (pct > 0.6)      healthFillEl.style.background = 'linear-gradient(90deg,#20a020,#4dd04d,#80ff80)';
+  else if (pct > 0.3) healthFillEl.style.background = 'linear-gradient(90deg,#d0a020,#ffd050,#ffe080)';
+  else                healthFillEl.style.background = 'linear-gradient(90deg,#e02020,#ff4d4d,#ff8080)';
+}
+updateHealthBar();
+
+function showHitMarker() {
+  crossEl.classList.add('hit');
+  clearTimeout(showHitMarker._t);
+  showHitMarker._t = setTimeout(() => crossEl.classList.remove('hit'), 120);
+}
+
+function damagePlayer(amount, source = '') {
+  if (isDead) return;
+  playerHealth = Math.max(0, playerHealth - amount);
+  lastDamageTime = performance.now() / 1000;
+  damageFlash = 1.0;
+  camShake = 0.55;
+  if (source) lastDamageSource = source;
+  updateHealthBar();
+  if (playerHealth <= 0) die();
+}
+
+function die() {
+  if (isDead) return;
+  isDead = true;
+  document.exitPointerLock();
+  const msgs = {
+    guarro: '🐷 Los guarros te han hecho picadillo',
+    jabali: '🐗 Los jabalíes te han destrozado',
+    abeja:  '🐝 Las abejas te han picado hasta matarte',
+    avispa: '🐝 Las avispas te persiguieron sin piedad',
+  };
+  const div = deathOverlay.querySelector('div');
+  if (div) div.textContent = msgs[lastDamageSource] || 'El planeta ha acabado contigo';
+  deathOverlay.style.display = 'flex';
+  overlay.style.display = 'none';
+}
+
+function resetPlayer() {
+  isDead = false;
+  playerHealth = MAX_HEALTH;
+  attackCooldown = 0;
+  damageFlash = 0;
+  camShake = 0;
+  pitch = 0;
+  jumpY = 0; jumpVel = 0;
+  flyH = 0; flyTarget = 0;
+  lastDamageSource = '';
+  damageFlashEl.style.opacity = 0;
+  deathOverlay.style.display = 'none';
+  overlay.style.display = 'flex';
+  lastDamageTime = performance.now() / 1000;
+  findSpawn();
+  updateHealthBar();
+}
+deathOverlay.addEventListener('click', resetPlayer);
+
+const _camDir = new THREE.Vector3();
+const _toPig  = new THREE.Vector3();
+const _pigWorldPos = new THREE.Vector3();
+
+function tryAttack() {
+  if (isDead || attackCooldown > 0) return;
+  attackCooldown = ATTACK_CD;
+  camShake = Math.max(camShake, 0.18);
+
+  camera.getWorldDirection(_camDir);
+  const camPos = camera.position;
+
+  let anyHit = false;
+
+  for (const g of chunks.values()) {
+    // ── Guarros rosados ──
+    const imP = g.userData.pigIM;
+    const pigs = g.userData.pigs;
+    if (imP && imP.visible && pigs) {
+      for (let i = 0; i < pigs.length; i++) {
+        const p = pigs[i];
+        if (p.dead) continue;
+        const h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+        const rBase = R + Math.max(h, CFG.NIVEL_MAR) + 1.0;
+        _pigWorldPos.copy(p.dir).multiplyScalar(rBase);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        p.health -= PLAYER_DMG;
+        p.aggro = true;
+        p.attackTimer = Math.max(p.attackTimer, 0.6);
+        anyHit = true;
+        if (p.health <= 0) { p.dead = true; p.zeroed = false; }
+      }
+    }
+
+    // ── Guarros blancos ──
+    const imPW = g.userData.pigWhiteIM;
+    const pigsW = g.userData.pigsWhite;
+    if (imPW && imPW.visible && pigsW) {
+      for (let i = 0; i < pigsW.length; i++) {
+        const p = pigsW[i];
+        if (p.dead) continue;
+        const h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+        const rBase = R + Math.max(h, CFG.NIVEL_MAR) + 1.0;
+        _pigWorldPos.copy(p.dir).multiplyScalar(rBase);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        p.health -= PLAYER_DMG;
+        p.aggro = true;
+        p.attackTimer = Math.max(p.attackTimer, 0.6);
+        anyHit = true;
+        if (p.health <= 0) { p.dead = true; p.zeroed = false; }
+      }
+    }
+
+    const imJ = g.userData.jabaliIM;
+    const jabalies = g.userData.jabalies;
+    if (imJ && imJ.visible && jabalies) {
+      for (let i = 0; i < jabalies.length; i++) {
+        const p = jabalies[i];
+        if (p.dead) continue;
+        const h = getHeight(p.dir.x, p.dir.y, p.dir.z);
+        const rBase = R + Math.max(h, CFG.NIVEL_MAR) + 1.2;
+        _pigWorldPos.copy(p.dir).multiplyScalar(rBase);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        p.health -= PLAYER_DMG;
+        p.aggro = true;
+        p.attackTimer = Math.max(p.attackTimer, 0.4);
+        anyHit = true;
+        if (p.health <= 0) { p.dead = true; p.zeroed = false; }
+      }
+    }
+
+    const imPa = g.userData.panalIM;
+    const panales = g.userData.panales;
+    if (imPa && imPa.visible && panales) {
+      for (let i = 0; i < panales.length; i++) {
+        const panal = panales[i];
+        if (panal.broken) continue;
+        _pigWorldPos.copy(panal.worldPos).addScaledVector(panal.dir, 1.5);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        panal.broken = true;
+        for (const bee of panal.bees) {
+          bee.aggressive = true;
+          bee.attackTimer = 0.3 + Math.random() * 0.4;
+        }
+        anyHit = true;
+        camShake = Math.max(camShake, 0.5);
+      }
+    }
+
+    const imA = g.userData.abejaIM;
+    const abejas = g.userData.abejas;
+    if (imA && imA.visible && abejas) {
+      for (let i = 0; i < abejas.length; i++) {
+        const bee = abejas[i];
+        if (bee.dead) continue;
+        const h = Math.max(getHeight(bee.dir.x, bee.dir.y, bee.dir.z), CFG.NIVEL_MAR);
+        const rBase = R + h + bee.alt;
+        _pigWorldPos.copy(bee.dir).multiplyScalar(rBase);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        if (dist > 0.5) {
+          _toPig.normalize();
+          if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        }
+        bee.health -= PLAYER_DMG;
+        anyHit = true;
+        if (bee.health <= 0) { bee.dead = true; bee.zeroed = false; }
+      }
+    }
+
+    // ── 🍄 Setas (TRIGGER AVISPAS + DESAPARECEN) ──
+    const imSeta = g.userData.setaIM;
+    const setas = g.userData.setas;
+    if (imSeta && imSeta.visible && setas) {
+      for (let i = 0; i < setas.length; i++) {
+        const seta = setas[i];
+        if (seta.triggered) continue;
+        _pigWorldPos.copy(seta.worldPos).addScaledVector(seta.dir, 2.0);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+
+        seta.triggered = true;
+        seta.broken = true;
+        for (const wasp of seta.wasps) {
+          wasp.aggressive = true;
+          wasp.scale = 1.5 + Math.random() * 0.5;
+          wasp.attackTimer = 0.3 + Math.random() * 0.3;
+        }
+        anyHit = true;
+        camShake = Math.max(camShake, 0.7);
+      }
+    }
+
+    // ── 🌺 Amapolas (TRIGGER AVISPAS + DESAPARECEN) ──
+    const imAmapola = g.userData.amapolaIM;
+    const amapolas = g.userData.amapolas;
+    if (imAmapola && imAmapola.visible && amapolas) {
+      for (let i = 0; i < amapolas.length; i++) {
+        const amapola = amapolas[i];
+        if (amapola.triggered) continue;
+        _pigWorldPos.copy(amapola.worldPos).addScaledVector(amapola.dir, 2.5);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        _toPig.normalize();
+        if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+
+        amapola.triggered = true;
+        amapola.broken = true;
+        for (const wasp of amapola.wasps) {
+          wasp.aggressive = true;
+          wasp.scale = 1.5 + Math.random() * 0.5;
+          wasp.attackTimer = 0.3 + Math.random() * 0.3;
+        }
+        anyHit = true;
+        camShake = Math.max(camShake, 0.7);
+      }
+    }
+
+    // ── Avispas (matar a golpes) ──
+    const imAv = g.userData.avispaIM;
+    const avispas = g.userData.avispas;
+    if (imAv && imAv.visible && avispas) {
+      for (let i = 0; i < avispas.length; i++) {
+        const wasp = avispas[i];
+        if (wasp.dead) continue;
+        const h = Math.max(getHeight(wasp.dir.x, wasp.dir.y, wasp.dir.z), CFG.NIVEL_MAR);
+        const rBase = R + h + wasp.alt;
+        _pigWorldPos.copy(wasp.dir).multiplyScalar(rBase);
+        _toPig.copy(_pigWorldPos).sub(camPos);
+        const dist = _toPig.length();
+        if (dist > ATTACK_RANGE) continue;
+        if (dist > 0.5) {
+          _toPig.normalize();
+          if (_toPig.dot(_camDir) < ATTACK_CONE) continue;
+        }
+        wasp.health -= PLAYER_DMG;
+        anyHit = true;
+        if (wasp.health <= 0) {
+          wasp.dead = true;
+          wasp.zeroed = false;
+        }
+      }
+    }
+  }
+
+  if (anyHit) {
+    showHitMarker();
+    camShake = Math.max(camShake, 0.32);
+  }
+}
+
+function findSpawn() {
+  const v = new THREE.Vector3();
+  for (let i = 0; i < 2000; i++) {
+    v.randomDirection();
+    if (i < 1600 && v.y > 0) continue;
+    if (getHeight(v.x, v.y, v.z) > 10) break;
+  }
+  playerPos.copy(v).multiplyScalar(R + getHeight(v.x, v.y, v.z));
+  playerForward.set(1, 0, 0);
+  playerForward.addScaledVector(v, -playerForward.dot(v)).normalize();
+
+  const up = playerPos.clone().normalize();
+  const A = up.x;
+  const B = up.y * Math.sin(SUN_INCL) + up.z * Math.cos(SUN_INCL);
+  sunPhaseOffset = Math.atan2(B, A);
+  dayTime = 0.25;
+}
+
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyC' && !isDead) { flyTarget = flyTarget > 0.5 ? 0 : 1; }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('wheel', e => {
+  if (!isDead && flyH > 0.02) flyTarget = THREE.MathUtils.clamp(flyTarget - e.deltaY * 0.0006, 0.02, 1);
+}, { passive: true });
+
+const _mouseUp = new THREE.Vector3();
+document.addEventListener('mousemove', e => {
+  if (isDead) return;
+  if (document.pointerLockElement !== renderer.domElement) return;
+  _mouseUp.copy(playerPos).normalize();
+  playerForward.applyAxisAngle(_mouseUp, -e.movementX * 0.002);
+  playerForward.addScaledVector(_mouseUp, -playerForward.dot(_mouseUp)).normalize();
+  pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.002, -1.5, 1.5);
+});
+
+document.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  if (isDead) return;
+  if (document.pointerLockElement === renderer.domElement) {
+    tryAttack();
+  }
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+const overlay = document.getElementById('overlay');
+const infoEl  = document.getElementById('info');
+overlay.addEventListener('click', () => {
+  if (overlay.dataset.ready === '1' && !isDead) renderer.domElement.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === renderer.domElement;
+  if (isDead) {
+    overlay.style.display = 'none';
+  } else {
+    overlay.style.display = locked ? 'none' : 'flex';
+  }
+});
+
+/* ═══════════════════════════════════════════════════════════
+   11 · CICLO DÍA/NOCHE
+   ═══════════════════════════════════════════════════════════ */
+const _sunDirW  = new THREE.Vector3();
+const _moonDirW = new THREE.Vector3();
+const _playerUp = new THREE.Vector3();
+
+const COL_NIGHT_TOP = new THREE.Color(0x02020a);
+const COL_NIGHT_BOT = new THREE.Color(0x0a0a1a);
+const COL_SUNSET_TOP = new THREE.Color(0x2a2a4a);
+const COL_SUNSET_BOT = new THREE.Color(0xff6633);
+const COL_DAY_TOP   = new THREE.Color(0x4a90e2);
+const COL_DAY_BOT   = new THREE.Color(0x87c0e8);
+
+const _topCol = new THREE.Color();
+const _botCol = new THREE.Color();
+const _sunCol = new THREE.Color();
+
+function smoothstep(e0, e1, x) {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+function updateDayNight(dt) {
+  dayTime = (dayTime + dt / CFG.DAY_DURATION) % 1;
+
+  const angle = sunPhaseOffset + (dayTime - 0.25) * Math.PI * 2;
+  _sunDirW.set(
+    Math.cos(angle),
+    Math.sin(angle) * Math.sin(SUN_INCL),
+    Math.sin(angle) * Math.cos(SUN_INCL)
+  ).normalize();
+  _moonDirW.copy(_sunDirW).negate();
+  _playerUp.copy(playerPos).normalize();
+
+  const sunElev  = _playerUp.dot(_sunDirW);
+  const moonElev = _playerUp.dot(_moonDirW);
+
+  const dayF   = smoothstep(-0.15, 0.15, sunElev);
+  const above  = smoothstep(-0.05, 0.10, sunElev);
+  const mAbove = smoothstep(-0.05, 0.10, moonElev);
+
+  const spaceFade  = smoothstep(CFG.ESPACIO_INICIO, CFG.ESPACIO_FIN, flyH);
+  const atmoAmount = 1 - spaceFade;
+
+  if (sunElev < 0) {
+    const t = smoothstep(-0.15, 0, sunElev);
+    _topCol.copy(COL_NIGHT_TOP).lerp(COL_SUNSET_TOP, t);
+    _botCol.copy(COL_NIGHT_BOT).lerp(COL_SUNSET_BOT, t);
+  } else {
+    const t = smoothstep(0, 0.15, sunElev);
+    _topCol.copy(COL_SUNSET_TOP).lerp(COL_DAY_TOP, t);
+    _botCol.copy(COL_SUNSET_BOT).lerp(COL_DAY_BOT, t);
+  }
+
+  sun.position.copy(playerPos).addScaledVector(_sunDirW, 3000);
+  sun.target.position.copy(playerPos);
+  sun.target.updateMatrixWorld();
+  sun.intensity = above * 2.6;
+  _sunCol.setRGB(1, 0.6 + 0.4 * above, 0.35 + 0.65 * above);
+  sun.color.copy(_sunCol);
+
+  moonLight.position.copy(playerPos).addScaledVector(_moonDirW, 3000);
+  moonLight.target.position.copy(playerPos);
+  moonLight.target.updateMatrixWorld();
+  moonLight.intensity = mAbove * 0.35;
+
+  if (above >= mAbove) { sun.castShadow = true; moonLight.castShadow = false; }
+  else                 { sun.castShadow = false; moonLight.castShadow = true; }
+
+  ambient.intensity    = 0.05 + 0.55 * dayF;
+  hemisphere.intensity = 0.20 + 0.80 * dayF;
+
+  stars.material.opacity = 1 - dayF * atmoAmount;
+
+  skyMat.uniforms.topColor.value.copy(_topCol);
+  skyMat.uniforms.bottomColor.value.copy(_botCol);
+  skyMat.uniforms.sunDir.value.copy(_sunDirW);
+  skyMat.uniforms.moonDir.value.copy(_moonDirW);
+  skyMat.uniforms.playerUp.value.copy(_playerUp);
+  skyMat.uniforms.sunElevation.value = sunElev;
+  skyMat.uniforms.moonVisibility.value = mAbove;
+  skyMat.uniforms.sunColor.value.copy(_sunCol);
+  skyMat.uniforms.atmoAmount.value = atmoAmount;
+
+  atmoMat.uniforms.sunDir.value.copy(_sunDirW);
+  atmoMat.uniforms.intensity.value = spaceFade;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   12 · BUCLE
+   ═══════════════════════════════════════════════════════════ */
+const clock = new THREE.Clock();
+const _up = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _move = new THREE.Vector3();
+const _axis = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _look = new THREE.Vector3();
+const _tmp = new THREE.Vector3();
+
+let frames = 0, fps = 0, lastFps = performance.now();
+let chunkTimer = 0;
+let pigAccum = 0;
+let jabaliAccum = 0;
+let abejaAccum = 0;
+let avispaAccum = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (attackCooldown > 0) attackCooldown = Math.max(0, attackCooldown - dt);
+
+  if (!isDead) {
+    const nowS = performance.now() / 1000;
+    if (nowS - lastDamageTime > REGEN_DELAY && playerHealth < MAX_HEALTH) {
+      playerHealth = Math.min(MAX_HEALTH, playerHealth + REGEN_RATE * dt);
+      updateHealthBar();
+    }
+  }
+
+  if (damageFlash > 0) {
+    damageFlash = Math.max(0, damageFlash - dt * 2.5);
+    damageFlashEl.style.opacity = damageFlash;
+  }
+
+  if (!isDead) {
+    _up.copy(playerPos).normalize();
+    _right.crossVectors(playerForward, _up).normalize();
+
+    _move.set(0, 0, 0);
+    if (keys['KeyW']) _move.add(playerForward);
+    if (keys['KeyS']) _move.sub(playerForward);
+    if (keys['KeyD']) _move.add(_right);
+    if (keys['KeyA']) _move.sub(_right);
+
+    if (keys['Space'] && jumpY <= 0.001 && flyH < 0.05) jumpVel = 30;
+    jumpVel -= 50 * dt;
+    jumpY += jumpVel * dt;
+    if (jumpY <= 0) { jumpY = 0; jumpVel = 0; }
+
+    flyH += (flyTarget - flyH) * Math.min(1, dt * 3.5);
+
+    const turbo = keys['ShiftLeft'] || keys['ShiftRight'];
+    const speed = flyH > 0.02
+      ? (turbo ? 1500 : 600) * (0.35 + flyH * 1.2)
+      : (turbo ? 60 : 30);
+
+    if (_move.lengthSq() > 1e-6) {
+      _move.normalize();
+      _axis.crossVectors(_up, _move).normalize();
+      const ang = (speed * dt) / R;
+      playerPos.applyAxisAngle(_axis, ang);
+      playerForward.applyAxisAngle(_axis, ang);
+    }
+
+    _up.copy(playerPos).normalize();
+    const terreno = Math.max(R + getHeight(_up.x, _up.y, _up.z), R + CFG.NIVEL_MAR);
+    playerPos.copy(_up).multiplyScalar(terreno + jumpY + flyH * CFG.ALTURA_VUELO);
+    playerForward.addScaledVector(_up, -playerForward.dot(_up)).normalize();
+  }
+
+  _up.copy(playerPos).normalize();
+  _camPos.copy(_up).multiplyScalar(playerPos.length() + CFG.ALTURA_CAMARA);
+  camera.position.copy(_camPos);
+  camera.up.copy(_up);
+  _look.copy(playerForward).multiplyScalar(Math.cos(pitch))
+       .addScaledVector(_up, Math.sin(pitch)).normalize();
+  camera.lookAt(_tmp.copy(_camPos).add(_look));
+
+  if (camShake > 0.001) {
+    camera.position.x += (Math.random() - 0.5) * camShake;
+    camera.position.y += (Math.random() - 0.5) * camShake;
+    camera.position.z += (Math.random() - 0.5) * camShake;
+    camShake = Math.max(0, camShake - dt * 1.8);
+  }
+
+  updateDayNight(dt);
+
+  sky.position.copy(_camPos);
+  stars.position.copy(_camPos);
+  skyMat.uniforms.camPos.value.copy(_camPos);
+  atmoMat.uniforms.camPos.value.copy(_camPos);
+
+  chunkTimer += dt;
+  if (chunkTimer > 0.25) {
+    chunkTimer = 0;
+    updateChunks();
+    updateVegetation();
+  }
+
+  pigAccum += dt;
+  if (pigAccum > 0.05) { updatePigs(pigAccum); pigAccum = 0; }
+
+  jabaliAccum += dt;
+  if (jabaliAccum > 0.05) { updateJabalies(jabaliAccum); jabaliAccum = 0; }
+
+  abejaAccum += dt;
+  if (abejaAccum > 0.05) { updateAbejas(abejaAccum); abejaAccum = 0; }
+
+  avispaAccum += dt;
+  if (avispaAccum > 0.05) { updateAvispas(avispaAccum); avispaAccum = 0; }
+
+  let budget = CFG.CHUNKS_POR_FRAME;
+  while (budget-- > 0 && pending.length) {
+    const j = pending.shift();
+    createChunk(j.f, j.cx, j.cy, j.dir);
+  }
+
+  renderer.render(scene, camera);
+
+  frames++;
+  const now = performance.now();
+  if (now - lastFps > 500) {
+    fps = Math.round(frames * 1000 / (now - lastFps));
+    frames = 0; lastFps = now;
+    const alt = Math.max(0, playerPos.length() - R);
+    const hours = (dayTime * 24 + 6) % 24;
+    const hh = String(Math.floor(hours)).padStart(2, '0');
+    const mm = String(Math.floor((hours % 1) * 60)).padStart(2, '0');
+    const icon = _playerUp.dot(_sunDirW) > 0 ? '☀️' : '🌙';
+    const zona = flyH > CFG.ESPACIO_FIN ? ' · 🌌 ESPACIO'
+               : flyH > CFG.ESPACIO_INICIO ? ' · 🛸 ATMÓSFERA ALTA' : '';
+    const hemis = _up.y > 0.1 ? '⬆️ NORTE'
+               : _up.y < -0.1 ? '⬇️ SUR (picos verdes)'
+               : '➡️ ECUADOR';
+    const km = (alt / 1000).toFixed(2);
+    const vida = Math.round(playerHealth);
+    infoEl.textContent =
+      `${icon} ${hh}:${mm} · ${hemis} · FPS ${fps} · alt ${km}km · ❤️ ${vida}/${MAX_HEALTH}` +
+      zona + (flyH > 0.05 && zona === '' ? ' · 🛸 VOLANDO' : '');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   13 · ARRANQUE
+   ═══════════════════════════════════════════════════════════ */
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  buildPlanet();
+  findSpawn();
+  lastDamageTime = performance.now() / 1000;
+
+  overlay.dataset.ready = '1';
+  overlay.innerHTML =
+    '<h1>JORDGLOB</h1><div><b>CLIC PARA JUGAR</b></div>' +
+    '<small>WASD mover · SHIFT correr · ESPACIO saltar · C volar · RUEDA altura · CLIC atacar<br>' +
+    '🐷 Guarros rosados y blancos · 🐗 Jabalíes · 🐝 Panales (árboles) · 🍄 Setas y 🌺 amapolas (¡AVISPAS!)</small>';
+
+  animate();
+}));
+</script>
+</body>
+</html>
